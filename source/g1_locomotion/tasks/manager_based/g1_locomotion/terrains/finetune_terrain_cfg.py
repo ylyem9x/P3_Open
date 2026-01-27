@@ -6,7 +6,7 @@
 """Configuration for custom terrains."""
 
 # import isaaclab.terrains as terrain_gen
-import source.g1_locomotion.g1_locomotion.tasks.manager_based.g1_locomotion.terrains as terrain_gen
+import source.g1_locomotion.tasks.manager_based.g1_locomotion.terrains as terrain_gen
 from isaaclab.terrains.terrain_generator_cfg import TerrainGeneratorCfg
 
 from .loco_hf_terrains_cfg import *

@@ -23,14 +23,14 @@ from isaaclab.utils import configclass
 from isaaclab.utils.assets import ISAAC_NUCLEUS_DIR, ISAACLAB_NUCLEUS_DIR
 from isaaclab.utils.noise import AdditiveUniformNoiseCfg as Unoise
 
-from source.g1_locomotion.g1_locomotion.tasks.manager_based.g1_locomotion import mdp
+from source.g1_locomotion.tasks.manager_based.g1_locomotion import mdp
 import isaaclab.terrains as terrain_gen
 ##
 # Pre-defined configs
 ##
-from source.g1_locomotion.g1_locomotion.tasks.manager_based.g1_locomotion.terrains.terrain_cfg import ROUGH_TERRAINS_CFG  # isort: skip
+from source.g1_locomotion.tasks.manager_based.g1_locomotion.terrains.terrain_cfg import ROUGH_TERRAINS_CFG  # isort: skip
 from isaaclab_assets import G1_MINIMAL_CFG  # isort: skip
-from source.g1_locomotion.g1_locomotion.tasks.manager_based.g1_locomotion.assets.robots.unitree import UNITREE_G1_23DOF_CFG as ROBOT_CFG
+from source.g1_locomotion.tasks.manager_based.g1_locomotion.assets.robots.unitree import UNITREE_G1_23DOF_CFG as ROBOT_CFG
 ##
 # Scene definition
 ##

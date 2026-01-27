@@ -6,7 +6,7 @@
 from isaaclab.utils import configclass
 
 from isaaclab_rl.rsl_rl import RslRlOnPolicyRunnerCfg, RslRlPpoActorCriticCfg, RslRlPpoAlgorithmCfg, RslRlSymmetryCfg
-from source.g1_locomotion.g1_locomotion.tasks.manager_based.g1_locomotion.mdp.symmetry import g1_29dof as g1
+from source.g1_locomotion.tasks.manager_based.g1_locomotion.mdp.symmetry import g1_29dof as g1
 
 @configclass
 class VAEMlpCnnActorCriticCfg:

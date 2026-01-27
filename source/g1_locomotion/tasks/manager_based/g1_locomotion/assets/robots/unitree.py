@@ -15,7 +15,7 @@ from isaaclab.actuators import IdealPDActuatorCfg, ImplicitActuatorCfg
 from isaaclab.assets.articulation import ArticulationCfg
 from isaaclab.utils import configclass
 
-from source.g1_locomotion.g1_locomotion.tasks.manager_based.g1_locomotion.assets.robots import unitree_actuators
+from source.g1_locomotion.tasks.manager_based.g1_locomotion.assets.robots import unitree_actuators
 
 
 @configclass

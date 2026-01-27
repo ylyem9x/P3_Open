@@ -1,5 +1,5 @@
 import gymnasium as gym
-from source.g1_locomotion.g1_locomotion.tasks.manager_based.g1_locomotion import agents
+from source.g1_locomotion.tasks.manager_based.g1_locomotion import agents
 
 gym.register(
     id="P3-G1-29DOF-v0",

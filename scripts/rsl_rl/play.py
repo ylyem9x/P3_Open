@@ -88,7 +88,7 @@ import isaaclab_tasks  # noqa: F401
 from isaaclab_tasks.utils import get_checkpoint_path
 from isaaclab_tasks.utils.hydra import hydra_task_config
 
-import source.g1_locomotion.g1_locomotion.tasks  # noqa: F401
+import source.g1_locomotion.tasks  # noqa: F401
 
 def create_scan_visualizer() -> VisualizationMarkers:
     """Create visualization markers for scan dots."""

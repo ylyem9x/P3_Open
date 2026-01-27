@@ -67,36 +67,21 @@ class ProbabilisticELU(nn.Module):
         Returns:
             mu_out: Mean of output distribution
             var_out: Variance of output distribution
-        
-        数值稳定性措施：
-        1. 限制输入方差范围防止 exp 溢出
-        2. 对 exp 参数 clamp 到安全范围
-        3. 使用 float64 进行中间计算提高精度
-        4. 多处中间值保护防止 NaN 传播
         """
         original_dtype = mu.dtype
         
-        # 转换到 float64 以提高数值精度
-        mu = mu.double()
-        var = var.double()
-        
-        # 严格限制方差范围：[1e-6, 10.0]
-        # var > 10 时，exp(2*var) > exp(20) ≈ 4.8e8，仍在安全范围
         var = var.clamp(min=1e-6, max=10.0)
         std = torch.sqrt(var)
         
-        # 限制 mu 范围防止极端值
         mu = mu.clamp(-20.0, 20.0)
         
-        # Standardized boundary (x=0)
         beta = mu / std
-        beta = beta.clamp(-20.0, 20.0)  # 防止 beta 极端值
+        beta = beta.clamp(-20.0, 20.0)
         
         # PDF and CDF values at boundary
         pdf_beta = (1.0 / math.sqrt(2 * math.pi)) * torch.exp(-0.5 * beta**2)
         cdf_beta = 0.5 * (1 + torch.erf(beta / math.sqrt(2)))
         
-        # 确保 CDF 在有效范围内
         cdf_beta = cdf_beta.clamp(1e-10, 1.0 - 1e-10)
         cdf_neg_beta = 1.0 - cdf_beta
         
@@ -104,11 +89,9 @@ class ProbabilisticELU(nn.Module):
         mean_lin = mu * cdf_beta + std * pdf_beta
         
         # E[exp(x) | x <= 0] * P(x <= 0)
-        # 使用 log-space 计算：exp(A + log_cdf(B))
         arg_1 = (-beta - std).clamp(-30.0, 30.0)
         log_cdf_1 = torch.special.log_ndtr(arg_1)
         
-        # 限制 exp 参数防止溢出
         exp_arg_1 = (mu + 0.5 * var + log_cdf_1).clamp(-40.0, 40.0)
         term_exp_1 = torch.exp(exp_arg_1)
         
@@ -123,7 +106,6 @@ class ProbabilisticELU(nn.Module):
         arg_2 = (-beta - 2 * std).clamp(-30.0, 30.0)
         log_cdf_2 = torch.special.log_ndtr(arg_2)
         
-        # 限制 exp 参数防止溢出
         exp_arg_2 = (2 * mu + 2 * var + log_cdf_2).clamp(-40.0, 40.0)
         term1 = torch.exp(exp_arg_2)
         
@@ -134,12 +116,6 @@ class ProbabilisticELU(nn.Module):
         
         sec_mom_out = sec_mom_lin + sec_mom_exp
         
-        # 方差 = 二阶矩 - 均值^2
-        # 使用 clamp 确保非负，避免浮点精度导致的负值
         var_out = (sec_mom_out - mu_out**2).clamp(min=1e-6)
-        
-        # 转换回原始精度
-        mu_out = mu_out.to(original_dtype)
-        var_out = var_out.to(original_dtype)
         
         return mu_out, var_out

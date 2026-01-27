@@ -117,21 +117,20 @@ def visualize_scan_dots(obs: dict, env, scan_visualizer: VisualizationMarkers) -
     
     scan_t = obs["scan_dot"]
     
-    # 获取机器人的世界位姿
+    # get robot world pose
     robot_data = env.unwrapped.scene[SceneEntityCfg("robot").name].data
     robot_pos_w = robot_data.root_pos_w  # [num_envs, 3]
     robot_rot_w = robot_data.root_quat_w  # [num_envs, 4] in xyzw format
     
-    # 重建 Z 坐标: z_world = -scan_dot/10 - offset
+    # rebuild Z coordinate: z_world = -scan_dot/10 - offset
     z_world = -scan_t / 10 - 0.81
     
-    # 构建 XY 网格匹配传感器模式
+    # build XY grid to match sensor mode
     if scan_t.dim() != 2:
         raise RuntimeError(f"Unexpected scan_dot shape: {scan_t.shape}")
     
     num_envs, num_points = scan_t.shape
     
-    # 创建网格模式: size=(1.2, 0.8), resolution=0.05
     resolution = 0.05
     size_x, size_y = 1.2, 0.8
     offset = 0.2
@@ -154,22 +153,21 @@ def visualize_scan_dots(obs: dict, env, scan_visualizer: VisualizationMarkers) -
     grid_xy = torch.stack([grid_x.flatten(), grid_y.flatten()], dim=-1)  # [N, 2]
     grid_xy_t = grid_xy.unsqueeze(0).repeat(num_envs, 1, 1)  # [num_envs, N, 2]
     
-    # XY 在机器人坐标系，Z 在世界坐标系
+    # XY in robot frame, Z in world frame
     scan_in_robot_frame = torch.stack([grid_xy_t[..., 0], grid_xy_t[..., 1], z_world], dim=-1)
     
-    # 展平进行批处理
+    # flatten for batch processing
     N, B, _ = scan_in_robot_frame.shape
     quat_expanded = robot_rot_w.unsqueeze(1).expand(N, B, 4).reshape(N * B, 4).to(torch.float)
     points_reshaped = scan_in_robot_frame.reshape(N * B, 3)
     
-    # 应用旋转: 从机器人坐标系转换到世界坐标系
+    # apply rotation: convert from robot frame to world frame
     points_rotated = quat_apply_yaw(quat_expanded, points_reshaped)
     points_rotated = points_rotated.reshape(N, B, 3)
     
-    # 平移到世界坐标: 加上机器人位置
+    # translate to world frame: add robot position
     scan_world = points_rotated + robot_pos_w.unsqueeze(1)
     
-    # 展平所有环境的标记为单一列表进行可视化
     marker_positions = scan_world.reshape(-1, 3).float()
     scan_visualizer.visualize(marker_positions, marker_indices=None)
 
@@ -271,7 +269,7 @@ def main(env_cfg: ManagerBasedRLEnvCfg | DirectRLEnvCfg | DirectMARLEnvCfg, agen
     obs = env.get_observations()
     timestep = 0
 
-    # 主仿真循环
+    # main simulation loop
     while simulation_app.is_running():
         start_time = time.time()
         timestep += 1
@@ -279,13 +277,12 @@ def main(env_cfg: ManagerBasedRLEnvCfg | DirectRLEnvCfg | DirectMARLEnvCfg, agen
         with torch.inference_mode():
             actions, _ = policy(obs)
             
-            # 可视化 scan dots（如果启用）
+            # visualize scan dots (if enabled)
             if args_cli.visualize_scan:
                 visualize_scan_dots(obs, env, scan_visualizer)
             
             obs, _, _, _ = env.step(actions)
         
-        # 视频录制完成后退出
         if args_cli.video and timestep >= args_cli.video_length:
             break
         

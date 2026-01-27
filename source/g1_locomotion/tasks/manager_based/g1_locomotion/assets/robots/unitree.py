@@ -27,7 +27,7 @@ class UnitreeArticulationCfg(ArticulationCfg):
     soft_joint_pos_limit_factor = 0.9
 
 
-UNITREE_MODEL_DIR = "/home/ubuntu/Desktop/g1_loco_123/g1_locomotion-main/unitree_model"
+UNITREE_MODEL_DIR = "unitree_model"
 # UNITREE_MODEL_DIR = MISSING
 
 UNITREE_GO2_CFG = UnitreeArticulationCfg(

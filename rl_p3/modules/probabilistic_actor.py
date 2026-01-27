@@ -1,4 +1,4 @@
-"""概率传播 Actor 网络"""
+"""Probabilistic Propagation Actor Network"""
 
 from __future__ import annotations
 
@@ -10,11 +10,11 @@ from rl_p3.modules.probabilistic_layers import ProbabilisticLinear, Probabilisti
 
 
 class ProbabilisticActor(nn.Module):
-    """概率传播 Actor 网络
+    """Probabilistic Propagation Actor Network
     
-    使用矩匹配（moment matching）通过网络传播输入的均值和方差。
+    Propagates input means and variances through the network using moment matching.
     
-    当输入方差很小时（小于 var_threshold），跳过方差传播以减少计算量。
+    When input variance is small (less than var_threshold), variance propagation is skipped to reduce computation.
     """
     def __init__(self, input_dim: int, output_dim: int, hidden_dims: list, 
                  activation: str = "elu", var_threshold: float = 1e-6):
@@ -22,7 +22,7 @@ class ProbabilisticActor(nn.Module):
         self.var_threshold = var_threshold
         self.activation = activation
         
-        # 构建概率传播层
+        # Build probabilistic layers
         layers = []
         prev_dim = input_dim
         for dim in hidden_dims:
@@ -37,19 +37,19 @@ class ProbabilisticActor(nn.Module):
 
     def forward(self, mu: torch.Tensor, var: Optional[torch.Tensor] = None, 
                 propagate_var: bool = True) -> tuple[torch.Tensor, torch.Tensor]:
-        """前向传播
+        """Forward pass
         
         Args:
-            mu: 输入均值 [batch, input_dim]
-            var: 输入方差 [batch, input_dim]，如果为 None 则使用零方差
-            propagate_var: 是否传播方差。当 sample_times > 1 时应设为 False，
-                          此时使用确定性前向传播（蒙特卡洛采样替代方差传播）
+            mu: Input mean [batch, input_dim]
+            var: Input variance [batch, input_dim], use zero variance if None
+            propagate_var: Whether to propagate variance. Should be set to False when sample_times > 1,
+                          using deterministic forward propagation (Monte Carlo sampling replaces variance propagation)
         
         Returns:
-            mu_out: 输出均值 [batch, output_dim]
-            var_out: 输出方差 [batch, output_dim]
+            mu_out: Output mean [batch, output_dim]
+            var_out: Output variance [batch, output_dim]
         """
-        # 确定性路径：当不需要传播方差时（sample_times > 1 的蒙特卡洛模式）
+        # Deterministic path: when variance propagation is not needed (Monte Carlo mode with sample_times > 1)
         if var is None or not propagate_var:
             for layer in self.layers:
                 if isinstance(layer, ProbabilisticLinear):
@@ -58,7 +58,7 @@ class ProbabilisticActor(nn.Module):
                     mu = torch.nn.functional.elu(mu, alpha=layer.alpha)
             return mu, torch.zeros_like(mu)
         
-        # 完整的概率传播路径（sample_times = 1 时使用）
+        # Full probabilistic propagation path (used when sample_times = 1)
         for layer in self.layers:
             mu, var = layer(mu, var)
         return mu, var

@@ -1,10 +1,10 @@
 """
-VAE Encoder 和 Decoder 模块
+VAE Encoder and Decoder Modules
 
-包含:
-- ScanCNNEncoder / ScanCNNDecoder: CNN 编码器/解码器处理 scan_dot 高度图
-- ScanMLPEncoder / ScanMLPDecoder: MLP 编码器/解码器处理 scan_dot
-- ObsMLPEncoder / ObsMLPDecoder: MLP 编码器/解码器处理 obs_his
+Contains:
+- ScanCNNEncoder / ScanCNNDecoder: CNN Encoder/Decoder for scan_dot height map
+- ScanMLPEncoder / ScanMLPDecoder: MLP Encoder/Decoder for scan_dot
+- ObsMLPEncoder / ObsMLPDecoder: MLP Encoder/Decoder for obs_his
 """
 from __future__ import annotations
 
@@ -15,7 +15,7 @@ from rl_p3.networks import MLP
 
 
 def get_activation(name: str):
-    """获取激活函数"""
+    """Get activation function"""
     activations = {
         "elu": nn.ELU(),
         "relu": nn.ReLU(),
@@ -29,22 +29,22 @@ def get_activation(name: str):
 
 
 def compute_same_padding(kernel_size: int, stride: int = 1) -> int:
-    """计算保持维度（或按stride缩放）所需的padding"""
+    """Calculate padding required to maintain dimensions (or scale by stride)"""
     return (kernel_size - 1) // 2
 
 
 def compute_conv_output_size(input_size: int, kernel_size: int, stride: int, padding: int) -> int:
-    """计算卷积输出尺寸"""
+    """Calculate convolution output size"""
     return (input_size + 2 * padding - kernel_size) // stride + 1
 
 
 class ScanCNNEncoder(nn.Module):
     """
-    CNN 编码器：处理 scan_dot 高度图
+    CNN Encoder: Process scan_dot height map
     
-    网络结构：
+    Network Structure:
         Input [B, 1, H, W]
-        -> Conv2d -> BN -> Act  (重复 N 层)
+        -> Conv2d -> BN -> Act  (Repeat N layers)
         -> Flatten
         -> FC -> Act -> FC_mu, FC_logvar
         Output: mu, logvar [B, latent_dim]
@@ -54,19 +54,19 @@ class ScanCNNEncoder(nn.Module):
         scan_height: int = 17,
         scan_width: int = 11,
         latent_dim: int = 20,
-        cnn_channels: list = [16, 32],      # 每层输出通道数，长度=层数
-        cnn_kernel_sizes: list = [5, 5],    # 每层卷积核大小
-        cnn_strides: list = [1, 1],         # 每层步长
-        cnn_activation: str = "elu",        # CNN 激活函数
-        fc_hidden_dim: int = 256,           # FC 中间层维度
+        cnn_channels: list = [16, 32],      # Output channels per layer
+        cnn_kernel_sizes: list = [5, 5],    # Kernel size per layer
+        cnn_strides: list = [1, 1],         # Stride per layer
+        cnn_activation: str = "elu",        # CNN activation function
+        fc_hidden_dim: int = 256,           # FC intermediate layer dimension
     ):
         super().__init__()
         self.scan_height = scan_height
         self.scan_width = scan_width
         self.latent_dim = latent_dim
         
-        # === 构建 CNN 层 ===
-        # 格式：Conv -> BN -> Activation
+        # === Build CNN Layers ===
+        # Format: Conv -> BN -> Activation
         self.convs = nn.ModuleList()
         self.bns = nn.ModuleList()
         self.activation = get_activation(cnn_activation)
@@ -78,12 +78,12 @@ class ScanCNNEncoder(nn.Module):
             padding = compute_same_padding(kernel_size, stride)
             self.convs.append(nn.Conv2d(in_channels, out_channels, kernel_size, stride, padding))
             self.bns.append(nn.BatchNorm2d(out_channels))
-            # 更新尺寸
+            # Update dimensions
             h = compute_conv_output_size(h, kernel_size, stride, padding)
             w = compute_conv_output_size(w, kernel_size, stride, padding)
             in_channels = out_channels
         
-        # === 构建 FC 层 ===
+        # === Build FC Layers ===
         cnn_flat_dim = in_channels * h * w
         self.fc_hidden = nn.Linear(cnn_flat_dim, fc_hidden_dim)
         self.fc_mu = nn.Linear(fc_hidden_dim, latent_dim)
@@ -128,13 +128,13 @@ class ScanCNNEncoder(nn.Module):
 
 class ScanCNNDecoder(nn.Module):
     """
-    CNN 解码器：重构 scan_dot 高度图
+    CNN Decoder: Reconstruct scan_dot height map
     
-    网络结构：
+    Network Structure:
         Input [B, input_dim]
         -> FC -> Act -> FC -> Act
         -> Reshape [B, C, H', W']
-        -> DeConv2d -> BN -> Act  (重复 N 层，最后一层无 BN/Act)
+        -> DeConv2d -> BN -> Act  (Repeat N layers, last layer has no BN/Act)
         Output: [B, scan_height * scan_width]
     """
     def __init__(
@@ -142,19 +142,19 @@ class ScanCNNDecoder(nn.Module):
         input_dim: int,  # esti_dim + total_latent_dim (+ action_dim if use_action)
         scan_height: int = 17,
         scan_width: int = 11,
-        cnn_channels: list = [16, 32],      # Encoder 的输出通道（反向使用）
-        cnn_kernel_sizes: list = [5, 5],    # 每层卷积核大小
-        cnn_strides: list = [1, 1],         # 每层步长
-        cnn_activation: str = "elu",        # CNN 激活函数
-        fc_hidden_dim: int = 256,           # FC 中间层维度
+        cnn_channels: list = [16, 32],      # Encoder output channels (used in reverse)
+        cnn_kernel_sizes: list = [5, 5],    # Kernel size per layer
+        cnn_strides: list = [1, 1],         # Stride per layer
+        cnn_activation: str = "elu",        # CNN activation function
+        fc_hidden_dim: int = 256,           # FC intermediate layer dimension
     ):
         super().__init__()
         self.scan_height = scan_height
         self.scan_width = scan_width
         self.activation = get_activation(cnn_activation)
         
-        # 计算 Encoder 各层的尺寸（从大到小）
-        # layer_sizes[i] = (h, w) 是第 i 层 Conv 输入的尺寸
+        # Calculate Encoder layer sizes (large to small)
+        # layer_sizes[i] = (h, w) is the input size for the i-th Conv layer
         layer_sizes = [(scan_height, scan_width)]
         h, w = scan_height, scan_width
         for kernel_size, stride in zip(cnn_kernel_sizes, cnn_strides):
@@ -163,19 +163,19 @@ class ScanCNNDecoder(nn.Module):
             w = compute_conv_output_size(w, kernel_size, stride, padding)
             layer_sizes.append((h, w))
         
-        # Encoder 最终输出尺寸
+        # Encoder final output size
         self.inner_h = layer_sizes[-1][0]
         self.inner_w = layer_sizes[-1][1]
         self.inner_channels = cnn_channels[-1]
         
-        # === 构建 FC 层 ===
+        # === Build FC Layers ===
         cnn_flat_dim = self.inner_channels * self.inner_h * self.inner_w
         self.fc1 = nn.Linear(input_dim, fc_hidden_dim)
         self.fc2 = nn.Linear(fc_hidden_dim, cnn_flat_dim)
         
-        # === 构建 DeConv 层（反向） ===
-        # Decoder 需要从 layer_sizes[-1] 恢复到 layer_sizes[0]
-        # 反向遍历: cn -> ... -> c1 -> 1
+        # === Build DeConv Layers (Reverse) ===
+        # Decoder needs to recover from layer_sizes[-1] to layer_sizes[0]
+        # Reverse traversal: cn -> ... -> c1 -> 1
         self.deconvs = nn.ModuleList()
         self.bns = nn.ModuleList()
         
@@ -190,18 +190,18 @@ class ScanCNNDecoder(nn.Module):
         ):
             padding = compute_same_padding(kernel_size, stride)
             
-            # 当前层输入尺寸和目标输出尺寸
+            # Current layer input size and target output size
             cur_h, cur_w = reversed_sizes[i]
             target_h, target_w = reversed_sizes[i + 1]
             
-            # 计算 output_padding 使得反卷积输出正好等于目标尺寸
+            # Calculate output_padding to match target size
             # ConvTranspose2d: out = (in - 1) * stride - 2 * padding + kernel_size + output_padding
             out_h = (cur_h - 1) * stride - 2 * padding + kernel_size
             out_w = (cur_w - 1) * stride - 2 * padding + kernel_size
             output_padding_h = target_h - out_h
             output_padding_w = target_w - out_w
             
-            # output_padding 必须在 [0, stride-1] 范围内
+            # output_padding must be in [0, stride-1]
             output_padding_h = max(0, min(output_padding_h, stride - 1))
             output_padding_w = max(0, min(output_padding_w, stride - 1))
             
@@ -209,7 +209,7 @@ class ScanCNNDecoder(nn.Module):
                 in_channels, out_channels, kernel_size, stride, padding, 
                 output_padding=(output_padding_h, output_padding_w)
             ))
-            if out_channels != 1:  # 最后一层不加 BN
+            if out_channels != 1:  # No BN for last layer
                 self.bns.append(nn.BatchNorm2d(out_channels))
             in_channels = out_channels
         
@@ -240,10 +240,10 @@ class ScanCNNDecoder(nn.Module):
         # Reshape to [B, C, H, W]
         x = x.view(batch_size, self.inner_channels, self.inner_h, self.inner_w)
         
-        # DeConv: (DeConv -> BN -> Act) ... -> DeConv (最后一层无BN/Act)
+        # DeConv: (DeConv -> BN -> Act) ... -> DeConv (No BN/Act for last layer)
         for i, deconv in enumerate(self.deconvs):
             x = deconv(x)
-            if i < len(self.bns):  # 不是最后一层
+            if i < len(self.bns):  # Not the last layer
                 x = self.activation(self.bns[i](x))
         
         # Flatten
@@ -253,9 +253,9 @@ class ScanCNNDecoder(nn.Module):
 
 class ScanMLPEncoder(nn.Module):
     """
-    MLP 编码器：处理 scan_dot
+    MLP Encoder: Process scan_dot
     
-    与 ScanCNNEncoder 接口一致，使用 MLP 替代 CNN 进行编码。
+    Consistent interface with ScanCNNEncoder, using MLP instead of CNN.
     """
     def __init__(
         self,
@@ -271,7 +271,7 @@ class ScanMLPEncoder(nn.Module):
         self.latent_dim = latent_dim
         
         input_dim = scan_height * scan_width
-        # MLP 输出 mu + logvar
+        # MLP output mu + logvar
         output_dim = latent_dim * 2
         self.mlp = MLP(input_dim, output_dim, hidden_dims, activation)
     
@@ -290,9 +290,9 @@ class ScanMLPEncoder(nn.Module):
 
 class ScanMLPDecoder(nn.Module):
     """
-    MLP 解码器：重构 scan_dot
+    MLP Decoder: Reconstruct scan_dot
     
-    与 ScanCNNDecoder 接口一致，使用 MLP 替代 CNN 进行解码。
+    Consistent interface with ScanCNNDecoder, using MLP instead of CNN.
     """
     def __init__(
         self,
@@ -320,7 +320,7 @@ class ScanMLPDecoder(nn.Module):
 
 
 class ObsMLPEncoder(nn.Module):
-    """MLP 编码器：处理 obs_his"""
+    """MLP Encoder: Process obs_his"""
     def __init__(
         self,
         input_dim: int,
@@ -333,7 +333,7 @@ class ObsMLPEncoder(nn.Module):
         self.latent_dim = latent_dim
         self.esti_dim = esti_dim
         
-        # MLP 输出 esti + mu + logvar
+        # MLP output esti + mu + logvar
         output_dim = esti_dim + latent_dim * 2
         self.mlp = MLP(input_dim, output_dim, hidden_dims, activation)
     
@@ -356,7 +356,7 @@ class ObsMLPEncoder(nn.Module):
 
 
 class ObsMLPDecoder(nn.Module):
-    """MLP 解码器：重构 obs"""
+    """MLP Decoder: Reconstruct obs"""
     def __init__(
         self,
         input_dim: int,  # esti_dim + total_latent_dim (+ action_dim if use_action)

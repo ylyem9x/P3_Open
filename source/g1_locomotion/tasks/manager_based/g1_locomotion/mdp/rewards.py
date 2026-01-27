@@ -149,26 +149,26 @@ def feet_scan_flatness(
     right_body_id: int = 1,
     height_threshold: float = 0.01,
 ) -> torch.Tensor:
-    """惩罚脚落在不平坦区域上（基于脚底 RayCaster 扫描）。
+    """Penalize landing feet on uneven terrain (based on under-foot RayCaster scan).
 
-    读取左右脚的 RayCaster 传感器高度测量值，计算每个扫描点的高度与
-    中位数的绝对误差。如果误差大于阈值，则该点贡献 1/点数 的惩罚。
-    只有当脚接触地面时才计算，否则返回0。最后双脚取平均返回。
+    Reads height measurements from left/right foot RayCasters. Calculates absolute error
+    of each scan point relative to the median/max. If error > threshold, a penalty of 1/num_points is applied.
+    Computed only when foot is in contact. Returns average for both feet.
 
     Args:
-        left_sensor_cfg: 左脚 RayCaster 传感器配置
-        right_sensor_cfg: 右脚 RayCaster 传感器配置
-        contact_sensor_cfg: 接触传感器配置（用于检测脚是否接触地面）
-        left_body_id: 左脚在接触传感器中的 body id
-        right_body_id: 右脚在接触传感器中的 body id
-        height_threshold: 高度误差阈值（米），误差大于此值则给予惩罚
+        left_sensor_cfg: Left foot RayCaster config and body id
+        right_sensor_cfg: Right foot RayCaster config and body id
+        contact_sensor_cfg: Contact sensor config (to check if foot is grounded)
+        left_body_id: Body ID of left foot in contact sensor
+        right_body_id: Body ID of right foot in contact sensor
+        height_threshold: Height error threshold (m). Penalty if error exceeds this.
 
     Returns:
-        Tensor of shape (num_envs,) 每个环境的不平度惩罚值
+        Tensor of shape (num_envs,): Unevenness penalty per environment
     """
     from isaaclab.sensors import RayCaster
 
-    # 获取接触传感器
+    # Get contact sensor
     contact_sensor: ContactSensor = env.scene.sensors[contact_sensor_cfg.name]
     
     total_reward = torch.zeros(env.num_envs, device=env.device)
@@ -182,33 +182,33 @@ def feet_scan_flatness(
     for sensor_cfg, body_id in sensor_body_pairs:
         sensor: RayCaster = env.scene.sensors[sensor_cfg.name]
         
-        # 检查该脚是否接触地面
+        # Check if foot is in contact
         is_contact = contact_sensor.data.current_contact_time[:, body_id] > 0  # (num_envs,)
         
-        # 获取射线命中点的高度 (num_envs, num_rays)
+        # Get ray hit heights (num_envs, num_rays)
         heights = sensor.data.ray_hits_w[..., 2]
         
-        # 过滤无效数据（inf 表示未命中）
+        # Filter invalid data (inf means miss)
         valid_mask = ~torch.isinf(heights)
         
-        # 计算每个环境的max高度
-        # 将无效值替换为 nan 以便 nanmedian 忽略它们
+        # Calculate max height per env
+        # Replace invalid with nan so nanmedian/max ignores them
         heights_for_max = torch.where(valid_mask, heights, torch.nan)
         max_heights = torch.max(heights_for_max[valid_mask], dim=-1).values  # (num_envs,)
         
-        # 计算每个点与max的绝对误差
+        # Calculate absolute error for each point relative to max
         height_errors = torch.abs(heights - max_heights.unsqueeze(-1))
         
-        # 统计误差大于阈值的点的比例（仅考虑有效点）
+        # Count ratio of points where error > threshold (only valid points)
         unflat_points = (height_errors > height_threshold) & valid_mask
-        num_valid_points = (valid_mask.sum(dim=-1).float() -1).clamp(min=1)  # 避免除零
+        num_valid_points = (valid_mask.sum(dim=-1).float() -1).clamp(min=1)  # Avoid div by zero
         unflat_ratio = unflat_points.sum(dim=-1).float() / num_valid_points
         
-        # 只有接触地面时才计算奖励
+        # Only reward/penalize when in contact
         total_reward += torch.where(is_contact, unflat_ratio, torch.zeros_like(unflat_ratio))
         num_feet += 1
 
-    # 双脚取平均
+    # Average over feet
     return total_reward / max(num_feet, 1)
 
 
@@ -430,11 +430,11 @@ def joint_mirror(env: ManagerBasedRLEnv, asset_cfg: SceneEntityCfg, mirror_joint
 
 
 def joint_coordination_rel(env: ManagerBasedRLEnv, asset_cfg: SceneEntityCfg, coord_joints: list[list[str]], coord_signs: list[list[float]] = None) -> torch.Tensor:
-    """奖励不同关节之间的协调运动（基于相对位置和符号）
+    """Reward for coordinated movement between different joints (based on relative position and signs)
     
     Args:
-        coord_joints: 需要协调的关节对列表，如 [["left_hip_pitch_joint", "right_shoulder_pitch_joint"]]
-        coord_signs: 每个关节对的符号，如 [[1.0, -1.0]] 表示第一个关节正向时第二个关节应该反向
+        coord_joints: List of joint pairs to coordinate, e.g. [["left_hip_pitch_joint", "right_shoulder_pitch_joint"]]
+        coord_signs: Signs for each joint pair, e.g. [[1.0, -1.0]] means first joint positive should match second joint negative
     """
     # extract the used quantities (to enable type-hinting)
     asset: Articulation = env.scene[asset_cfg.name]

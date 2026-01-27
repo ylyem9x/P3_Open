@@ -10,7 +10,7 @@ from source.g1_locomotion.tasks.manager_based.g1_locomotion.mdp.symmetry import 
 
 @configclass
 class VAEMlpCnnActorCriticCfg:
-    """MLP + CNN 混合 VAE 的配置"""
+    """Configuration for MLP + CNN hybrid VAE"""
     class_name="ActorCriticVAEMlpCnn"
     init_noise_std=1.0
     actor_obs_normalization=False
@@ -58,7 +58,7 @@ class G1P3PPORunnerCfg(RslRlOnPolicyRunnerCfg):
     num_steps_per_env = 24
     max_iterations = 10000
     save_interval = 500
-    experiment_name = "g1_CNN"
+    experiment_name = "g1_parkour"
     policy = VAEMlpCnnActorCriticCfg()
     algorithm = RslRlPpoAlgorithmCfg(
         value_loss_coef=1.0,

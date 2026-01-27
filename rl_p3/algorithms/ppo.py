@@ -171,8 +171,8 @@ class PPO:
         mean_surrogate_loss = 0
         mean_entropy = 0
         mean_recon_loss = 0
-        mean_obs_recon_loss = 0   # 独立的 obs 重构损失
-        mean_scan_recon_loss = 0  # 独立的 scan 重构损失
+        mean_obs_recon_loss = 0   # Independent obs recon loss
+        mean_scan_recon_loss = 0  # Independent scan recon loss
         mean_kld_loss = 0
         mean_esti_loss = 0
         mean_kl = 0

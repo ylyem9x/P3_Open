@@ -22,9 +22,9 @@ from rl_p3.modules.vae_encoders_decoders import (
 
 class ActorCriticVAEMlpCnn(nn.Module):
     """
-    MLP + CNN 混合 VAE 的 Actor-Critic 网络
-    - MLP Encoder/Decoder 处理 obs_his
-    - CNN Encoder/Decoder 处理 scan_dot (17x11 高度图)
+    Actor-Critic network with MLP + CNN hybrid VAE
+    - MLP Encoder/Decoder processes obs_his
+    - CNN Encoder/Decoder processes scan_dot (17x11 height map)
     """
     is_recurrent = False
 
@@ -38,26 +38,26 @@ class ActorCriticVAEMlpCnn(nn.Module):
         actor_hidden_dims=[256, 256, 256],
         critic_hidden_dims=[256, 256, 256],
         activation="elu",
-        # MLP Encoder 参数 (处理 obs_his)
+        # MLP Encoder Parameters (Process obs_his)
         obs_encoder_input_dim=480,  # obs_his dimension (96*5)
         obs_latent_dim=20,          # obs latent dimension
         obs_recon_dim=96,           # next_obs dimension
         esti_dim=3,
         obs_encoder_hidden_dims=[256, 256],
         obs_decoder_hidden_dims=[256, 256],
-        # Scan Encoder/Decoder 参数 (处理 scan_dot)
+        # Scan Encoder/Decoder Parameters (Process scan_dot)
         scan_height=17,
         scan_width=11,
         scan_latent_dim=20,
-        scan_encoder_type="cnn",         # "cnn" 或 "mlp"
-        scan_mlp_hidden_dims=[256, 256], # MLP 模式的隐藏层配置
-        scan_decoder_use_full_input=False, # scan decoder 是否使用完整输入（esti + all_latent + action）
-        cnn_channels=[16, 32],           # CNN 每层输出通道数，长度=层数
-        cnn_kernel_sizes=[5, 5],         # CNN 每层卷积核大小
-        cnn_strides=[1, 1],              # CNN 每层步长
-        cnn_activation="elu",            # CNN 激活函数
-        cnn_fc_hidden_dim=256,           # CNN FC 中间层维度
-        # 其他 VAE 参数
+        scan_encoder_type="cnn",         # "cnn" or "mlp"
+        scan_mlp_hidden_dims=[256, 256], # Hidden layer config for MLP mode
+        scan_decoder_use_full_input=False, # Whether scan decoder uses full input (esti + all_latent + action)
+        cnn_channels=[16, 32],           # Output channels per CNN layer
+        cnn_kernel_sizes=[5, 5],         # Kernel size per CNN layer
+        cnn_strides=[1, 1],              # Stride per CNN layer
+        cnn_activation="elu",            # CNN activation function
+        cnn_fc_hidden_dim=256,           # CNN FC intermediate layer dimension
+        # Other VAE Parameters
         action_clip=10.0,
         std_max=-1.0,
         sample_times=20,
@@ -76,12 +76,12 @@ class ActorCriticVAEMlpCnn(nn.Module):
             )
         super().__init__()
 
-        # 保存参数
+        # Save parameters
         self.obs_groups = obs_groups
         self.esti_dim = esti_dim
         self.obs_latent_dim = obs_latent_dim
         self.scan_latent_dim = scan_latent_dim
-        self.latent_dim = obs_latent_dim + scan_latent_dim  # 合并后的 latent 维度
+        self.latent_dim = obs_latent_dim + scan_latent_dim  # Merged latent dimension
         self.scan_height = scan_height
         self.scan_width = scan_width
         self.action_clip = action_clip
@@ -92,7 +92,7 @@ class ActorCriticVAEMlpCnn(nn.Module):
         self.scan_decoder_use_full_input = scan_decoder_use_full_input
         self.num_actions = num_actions
 
-        # 获取观测维度
+        # Get observation dimensions
         num_actor_obs = 0
         for obs_group in obs_groups["policy"]:
             assert len(obs[obs_group].shape) == 2, "The ActorCritic module only supports 1D observations."
@@ -102,7 +102,7 @@ class ActorCriticVAEMlpCnn(nn.Module):
             assert len(obs[obs_group].shape) == 2, "The ActorCritic module only supports 1D observations."
             num_critic_obs += obs[obs_group].shape[-1]
 
-        # === 构建 Encoder ===
+        # === Build Encoder ===
         # MLP Encoder (obs_his -> esti + obs_latent)
         self.obs_encoder = ObsMLPEncoder(
             input_dim=obs_encoder_input_dim,
@@ -113,7 +113,7 @@ class ActorCriticVAEMlpCnn(nn.Module):
         )
         
         # Scan Encoder (scan_dot -> scan_latent)
-        # 根据 scan_encoder_type 创建 CNN 或 MLP 编码器
+        # Create CNN or MLP encoder based on scan_encoder_type
         if scan_encoder_type == "cnn" or scan_encoder_type == "CNN":
             self.scan_encoder = ScanCNNEncoder(
                 scan_height=scan_height,
@@ -134,15 +134,15 @@ class ActorCriticVAEMlpCnn(nn.Module):
                 activation=activation,
             )
 
-        # === 构建 Decoder ===
-        # obs_decoder 使用完整输入：esti + all_latent + action
+        # === Build Decoder ===
+        # obs_decoder uses full input: esti + all_latent + action
         obs_decoder_input_dim = esti_dim + self.latent_dim + (num_actions if use_action_in_decoder else 0)
         
-        # scan_decoder 默认只使用 scan_latent，可切换为完整输入
+        # scan_decoder defaults to using only scan_latent, can switch to full input
         if scan_decoder_use_full_input:
-            scan_decoder_input_dim = obs_decoder_input_dim  # 与 obs_decoder 一致
+            scan_decoder_input_dim = obs_decoder_input_dim  # Consistent with obs_decoder
         else:
-            scan_decoder_input_dim = scan_latent_dim  # 只用 scan_latent
+            scan_decoder_input_dim = scan_latent_dim  # Only use scan_latent
         
         # MLP Decoder (latent -> obs_recon)
         self.obs_decoder = ObsMLPDecoder(
@@ -153,7 +153,7 @@ class ActorCriticVAEMlpCnn(nn.Module):
         )
         
         # Scan Decoder (scan_latent -> scan_dot_recon)
-        # 根据 scan_encoder_type 创建 CNN 或 MLP 解码器
+        # Create CNN or MLP decoder based on scan_encoder_type
         if scan_encoder_type == "cnn":
             self.scan_decoder = ScanCNNDecoder(
                 input_dim=scan_decoder_input_dim,
@@ -174,7 +174,7 @@ class ActorCriticVAEMlpCnn(nn.Module):
                 activation=activation,
             )
 
-        # === 构建 Actor ===
+        # === Build Actor ===
         self.probabilistic_actor = probabilistic_actor
         self.prob_beta = prob_beta
         actor_input_dim = num_actor_obs + esti_dim + self.latent_dim
@@ -183,17 +183,17 @@ class ActorCriticVAEMlpCnn(nn.Module):
         else:
             self.actor = MLP(actor_input_dim, num_actions, actor_hidden_dims, activation)
         
-        # Actor 观测归一化
+        # Actor Observation Normalization
         self.actor_obs_normalization = actor_obs_normalization
         if actor_obs_normalization:
             self.actor_obs_normalizer = EmpiricalNormalization(num_actor_obs)
         else:
             self.actor_obs_normalizer = torch.nn.Identity()
 
-        # === 构建 Critic ===
+        # === Build Critic ===
         self.critic = MLP(num_critic_obs, 1, critic_hidden_dims, activation)
         
-        # Critic 观测归一化
+        # Critic Observation Normalization
         self.critic_obs_normalization = critic_obs_normalization
         if critic_obs_normalization:
             self.critic_obs_normalizer = EmpiricalNormalization(num_critic_obs)
@@ -214,13 +214,13 @@ class ActorCriticVAEMlpCnn(nn.Module):
         self.distribution = None
         Normal.set_default_validate_args(False)
         
-        # === 兼容 ppo.py 的 encoder/decoder 属性 ===
-        # ppo.py 需要 policy.encoder 和 policy.decoder 来创建 VAE 优化器
+        # === Compatibility with ppo.py encoder/decoder attributes ===
+        # ppo.py needs policy.encoder and policy.decoder to create VAE optimizer
         self.encoder = nn.ModuleList([self.obs_encoder, self.scan_encoder])
         self.decoder = nn.ModuleList([self.obs_decoder, self.scan_decoder])
         
-        # === 初始化 latent 变量 ===
-        # 这些变量将在 forward 或 compute_estimation_loss 中被设置
+        # === Initialize Latent Variables ===
+        # These variables will be set in forward or compute_estimation_loss
         self.esti = None
         self.obs_latent_mu = None
         self.obs_latent_logvar = None
@@ -237,7 +237,7 @@ class ActorCriticVAEMlpCnn(nn.Module):
 
     def _encode(self, obs):
         """
-        编码 obs_his 和 scan_dot 到 latent 空间
+        Encode obs_his and scan_dot to latent space
         Returns:
             esti: [batch, esti_dim]
             obs_latent_mu, obs_latent_logvar: [batch, obs_latent_dim]
@@ -257,42 +257,42 @@ class ActorCriticVAEMlpCnn(nn.Module):
         return esti, obs_latent_mu, obs_latent_logvar, scan_latent_mu, scan_latent_logvar
 
     def _merge_latent(self, obs_latent, scan_latent):
-        """合并两个 latent"""
+        """Merge two latents"""
         return torch.cat([obs_latent, scan_latent], dim=-1)
 
     def forward(self, obs, action):
         """
-        给定 obs 和 action，蒙特卡洛计算概率
+        Compute probability using Monte Carlo given obs and action
         """
         sample_times = self.sample_times
         
-        # 编码
+        # Encode
         esti, obs_mu, obs_logvar, scan_mu, scan_logvar = self._encode(obs)
         
-        # 保存用于后续计算
+        # Save for later calculation
         self.esti = esti
         self.obs_latent_mu = obs_mu
         self.obs_latent_logvar = obs_logvar
         self.scan_latent_mu = scan_mu
         self.scan_latent_logvar = scan_logvar
         
-        # 合并 latent mu 和 logvar
+        # Merge latent mu and logvar
         self.latent_mu = self._merge_latent(obs_mu, scan_mu)
         self.latent_var = self._merge_latent(obs_logvar, scan_logvar)
         
         if sample_times > 1:
-            # 采样 sample_times 次计算蒙特卡洛概率（无论是否 probabilistic_actor）
+            # Sample sample_times times to calculate Monte Carlo probability (regardless of probabilistic_actor)
             latent_mu = expand_shape(self.latent_mu, sample_times)
             latent_var = expand_shape(self.latent_var, sample_times)
             esti = expand_shape(self.esti, sample_times)
             actor_obs = expand_shape(self.get_actor_obs(obs), sample_times)
             action_expanded = expand_shape(action, sample_times)
             
-            # 采样 latent 并前向传播
+            # Sample latent and forward pass
             self.latent = reparameterize(latent_mu, latent_var)
             input_tensor = torch.cat([actor_obs, esti, self.latent], dim=1).detach()
             if self.probabilistic_actor:
-                # sample_times > 1 时使用蒙特卡洛采样，不传播方差
+                # Use Monte Carlo sampling when sample_times > 1, do not propagate variance
                 action_means, _ = self.actor(input_tensor, None, propagate_var=False)
             else:
                 action_means = self.actor.forward(input_tensor)
@@ -300,13 +300,13 @@ class ActorCriticVAEMlpCnn(nn.Module):
             shape = self.action_means.shape[1]
             self.update_distribution(self.action_means)
             
-            # 计算混合高斯均值和方差
+            # Calculate Gaussian mixture mean and variance
             self.a_mean = torch.mean(self.distribution.mean.reshape(-1, sample_times, shape), dim=1)
             var = torch.mean((self.distribution.stddev**2 + self.distribution.mean**2).reshape(-1, sample_times, shape), dim=1) - self.a_mean**2
             var = torch.clamp(var, min=1e-6)
             self.a_std = torch.sqrt(var)
             
-            # 计算采样的对数概率
+            # Calculate log probability of sampled actions
             log_prob_sampled_actions = self.distribution.log_prob(action_expanded).reshape(-1, sample_times, shape)
             log_prob_sampled = torch.sum(log_prob_sampled_actions, dim=2)
             prob_offset = -torch.max(log_prob_sampled, dim=1, keepdim=True).values
@@ -383,9 +383,9 @@ class ActorCriticVAEMlpCnn(nn.Module):
     def act(self, obs, sample_latent: bool = False, **kwargs):
         """
         Args:
-            obs: 观测字典
-            sample_latent: 是否对 latent 进行采样（用于 plot 时获取多样化的 action）
-                          训练时应为 False，plot 时设为 True
+            obs: Observation dict
+            sample_latent: Whether to sample latent (for diverse actions when plotting)
+                          Should be False during training, True during plotting
         """
         esti, obs_mu, obs_logvar, scan_mu, scan_logvar = self._encode(obs)
         
@@ -394,7 +394,7 @@ class ActorCriticVAEMlpCnn(nn.Module):
         latent_mu = self._merge_latent(obs_mu, scan_mu)
         latent_var = self._merge_latent(obs_logvar, scan_logvar)
         
-        # 保存 latent 参数供 plot 使用
+        # Save latent params for plotting
         self.latent_mu = latent_mu
         self.latent_var = latent_var
         
@@ -403,13 +403,13 @@ class ActorCriticVAEMlpCnn(nn.Module):
             obs_actor = self.actor_obs_normalizer(obs_actor)
             
             if sample_latent:
-                # Plot 模式: 采样 latent，使用普通 MLP 前向
+                # Plot mode: sample latent, use normal MLP forward
                 latent = reparameterize(latent_mu, latent_var).detach()
                 input_tensor = torch.cat([obs_actor, esti, latent], dim=1).detach()
-                # 不传播方差，使用确定性前向
+                # Deterministic forward without spreading variance
                 action_mean, _ = self.actor(input_tensor, None, propagate_var=False)
             else:
-                # 训练模式: 使用概率传播
+                # Training mode: use probabilistic propagation
                 obs_mu_actor = obs_actor
                 obs_var_actor = torch.zeros_like(obs_mu_actor)
                 esti_mu = esti
@@ -455,17 +455,17 @@ class ActorCriticVAEMlpCnn(nn.Module):
             
             input_mu = torch.cat([obs_actor, esti, latent_mu], dim=1).detach()
             
-            # 推理模式不传播方差
+            # Inference mode does not propagate variance
             action_mean, _ = self.actor(input_mu, None, propagate_var=False)
             
-            # 重构 scan_dot
+            # Reconstruct scan_dot
             if self.scan_decoder_use_full_input:
                 if self.use_action_in_decoder:
                     scan_decoder_input = torch.cat([esti, latent_mu, action_mean], dim=1)
                 else:
                     scan_decoder_input = torch.cat([esti, latent_mu], dim=1)
             else:
-                scan_decoder_input = scan_mu  # 只用 scan_latent_mu
+                scan_decoder_input = scan_mu  # Only use scan_latent_mu
             scan_recon = self.scan_decoder(scan_decoder_input)
             
             return action_mean, scan_recon
@@ -475,14 +475,14 @@ class ActorCriticVAEMlpCnn(nn.Module):
             input_tensor = torch.cat([obs_actor, esti, latent_mu], dim=1).detach()
             action = self.actor(input_tensor)
             
-            # 重构 scan_dot
+            # Reconstruct scan_dot
             if self.scan_decoder_use_full_input:
                 if self.use_action_in_decoder:
                     scan_decoder_input = torch.cat([esti, latent_mu, action], dim=1)
                 else:
                     scan_decoder_input = torch.cat([esti, latent_mu], dim=1)
             else:
-                scan_decoder_input = scan_mu  # 只用 scan_latent_mu
+                scan_decoder_input = scan_mu  # Only use scan_latent_mu
             scan_recon = self.scan_decoder(scan_decoder_input)
             
             return action, scan_recon
@@ -518,7 +518,7 @@ class ActorCriticVAEMlpCnn(nn.Module):
 
     def compute_estimation_loss(self, recon_data, vel, obs_dict=None, action=None):
         """
-        计算 VAE 重构损失
+        Calculate VAE reconstruction loss
         recon_data: [batch, obs_recon_dim + scan_dim] (next_obs + scan_dot)
         """
         if obs_dict is not None:
@@ -526,7 +526,7 @@ class ActorCriticVAEMlpCnn(nn.Module):
             obs_logvar = obs_logvar.clamp(-5.0, 5.0)
             scan_logvar = scan_logvar.clamp(-5.0, 5.0)
             
-            # 更新 self 变量，确保 KL 损失计算使用正确的值
+            # Update self variables to ensure KL loss calculation uses correct values
             self.esti = esti
             self.obs_latent_mu = obs_mu
             self.obs_latent_logvar = obs_logvar
@@ -552,7 +552,7 @@ class ActorCriticVAEMlpCnn(nn.Module):
             latent_mu = self.latent_mu
             latent_var = self.latent_var
         
-        # 分离目标数据
+        # Separate target data
         scan_dim = self.scan_height * self.scan_width
         target_obs = recon_data[:, :-scan_dim]  # next_obs
         target_scan = recon_data[:, -scan_dim:]  # scan_dot
@@ -560,33 +560,33 @@ class ActorCriticVAEMlpCnn(nn.Module):
         # Body velocity estimation loss
         est_loss = functional.mse_loss(vel, esti, reduction="none").mean(-1).clamp(0, 1.0)
         
-        # obs_decoder 输入：esti + all_latent (+ action)
+        # obs_decoder input: esti + all_latent (+ action)
         if self.use_action_in_decoder:
             obs_decoder_input = torch.cat([esti, latent, action], dim=1)
         else:
             obs_decoder_input = torch.cat([esti, latent], dim=1)
         
-        # scan_decoder 输入：根据配置决定
+        # scan_decoder input: depends on config
         if self.scan_decoder_use_full_input:
-            # 使用完整输入（与 obs_decoder 一致）
+            # Use full input (consistent with obs_decoder)
             scan_decoder_input = obs_decoder_input
         else:
-            # 只使用 scan_latent
+            # Only use scan_latent
             scan_decoder_input = scan_latent
         
-        # MLP Decoder: 重构 obs
+        # MLP Decoder: Reconstruct obs
         recons_obs = self.obs_decoder(obs_decoder_input)
         obs_recons_loss = functional.mse_loss(recons_obs, target_obs, reduction="none").mean(-1).clamp(0, 1.0)
         
-        # Scan Decoder: 重构 scan_dot
+        # Scan Decoder: Reconstruct scan_dot
         recons_scan = self.scan_decoder(scan_decoder_input)
         scan_recons_loss = functional.mse_loss(recons_scan, target_scan, reduction="none").mean(-1).clamp(0, 1.0)
         
-        # 合并重构损失
+        # Combine reconstruction loss
         recons_loss = obs_recons_loss + scan_recons_loss
 
         # KL divergence
-        # 分别计算两个 latent 的 KL (使用已更新的 self 变量)
+        # Calculate KL for both latents separately (using updated self variables)
         obs_kld = -0.5 * torch.mean(1 + self.obs_latent_logvar - self.obs_latent_mu**2 - self.obs_latent_logvar.exp(), dim=1)
         scan_kld = -0.5 * torch.mean(1 + self.scan_latent_logvar - self.scan_latent_mu**2 - self.scan_latent_logvar.exp(), dim=1)
         kld_loss = (obs_kld + scan_kld) / 2
@@ -596,8 +596,8 @@ class ActorCriticVAEMlpCnn(nn.Module):
         return {
             "loss": loss,
             "recon_loss": recons_loss,
-            "obs_recon_loss": obs_recons_loss,    # 独立的 obs 重构损失
-            "scan_recon_loss": scan_recons_loss,  # 独立的 scan 重构损失
+            "obs_recon_loss": obs_recons_loss,    # Independent obs recon loss
+            "scan_recon_loss": scan_recons_loss,  # Independent scan recon loss
             "esti_loss": est_loss,
             "kld_loss": kld_loss,
         }

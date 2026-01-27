@@ -82,7 +82,7 @@ class RolloutStorage:
         # Core
         for key in transition.observations.keys():
             if key not in self.observations.keys():
-                # 如果键不存在，先扩展TensorDict
+                # If key doesn't exist, extend TensorDict first
                 new_data = torch.zeros(
                     self.num_transitions_per_env, 
                     *transition.observations[key].shape,  # 跳过batch维度

@@ -92,9 +92,9 @@ def stones_bridge_terrain(difficulty: float, cfg: loco_hf_terrains_cfg.HfStonesB
 def double_column_stakes_terrain(
     difficulty: float, cfg: loco_hf_terrains_cfg.HfDoubleColumnStakesTerrainCfg
 ) -> np.ndarray:
-    """生成沿 x、y 方向延伸的双列梅花桩高度场（正方形桩）。"""
+    """Generate double-column plum-blossom stakes height field (square stakes) extending along x and y directions."""
 
-    # 根据难度插值参数
+    # Interpolate parameters based on difficulty
     stake_side = cfg.stake_side_range[1] - difficulty * (
         cfg.stake_side_range[1] - cfg.stake_side_range[0]
     )
@@ -105,7 +105,7 @@ def double_column_stakes_terrain(
         cfg.column_gap_range[1] - cfg.column_gap_range[0]
     )
 
-    # 像素化参数
+    # Pixelation parameters
     width_pixels = int(cfg.size[0] / cfg.horizontal_scale)
     length_pixels = int(cfg.size[1] / cfg.horizontal_scale)
 
@@ -197,12 +197,12 @@ def double_column_stakes_terrain(
             start += step
 
 
-    # 沿 x 正/负方向延伸
+    # Extend along positive/negative x direction
     # extend_from_center(along_x=True, direction=1)
     # extend_from_center(along_x=True, direction=-1)
     extend_from_edge(along_x=True)
 
-    # 沿 y 正/负方向延伸
+    # Extend along positive/negative y direction
     # extend_from_center(along_x=False, direction=1)
     # extend_from_center(along_x=False, direction=-1)
     extend_from_edge(along_x=False)
@@ -220,22 +220,23 @@ def double_column_stakes_terrain(
 @height_field_to_mesh
 def concentric_gap_terrain(difficulty: float, cfg: loco_hf_terrains_cfg.HfConcentricGapTerrainCfg) -> np.ndarray:
     """
-    生成同心圈Gap地形，高度场中心为平台，外围一圈圈Gap，Gap宽度由难度控制，深度固定为2m。
+    Generate concentric gap terrain with a central platform and surrounding gaps. 
+    Gap width controlled by difficulty, depth fixed at 2m.
     """
-    # gap深度，单位为像素
+    # Gap depth in pixels
     gap_depth = int(2.0 / cfg.vertical_scale)
-    # gap宽度，随难度变化
+    # Gap width, varies with difficulty
     gap_width = cfg.gap_width_range[0] + difficulty * (cfg.gap_width_range[1] - cfg.gap_width_range[0])
     gap_width = int(gap_width / cfg.horizontal_scale)
-    # 地面宽度，随难度变化，越难越窄
+    # Ground width, varies with difficulty (narrower is harder)
     ground_width = cfg.ground_width_range[0] + (1.0 - difficulty) * (cfg.ground_width_range[1] - cfg.ground_width_range[0])
     ground_width = int(ground_width / cfg.horizontal_scale)
-    # 地面高度
+    # Ground height
     ground_height_max = int(cfg.ground_height_max / cfg.vertical_scale)
-    # 地形尺寸
+    # Terrain dimensions
     width_pixels = int(cfg.size[0] / cfg.horizontal_scale)
     length_pixels = int(cfg.size[1] / cfg.horizontal_scale)
-    # 平台宽度
+    # Platform width
     platform_width = int(cfg.platform_width / cfg.horizontal_scale)
 
     hf_raw = np.zeros((width_pixels, length_pixels))
@@ -244,14 +245,14 @@ def concentric_gap_terrain(difficulty: float, cfg: loco_hf_terrains_cfg.HfConcen
     is_gap = True
     while (stop_x - start_x) > platform_width and (stop_y - start_y) > platform_width:
         if is_gap:
-            # 填充gap
+            # Fill gap
             hf_raw[start_x:stop_x, start_y:stop_y] = -gap_depth
             start_x += gap_width
             stop_x -= gap_width
             start_y += gap_width
             stop_y -= gap_width
         else:
-            # 填充地面
+            # Fill ground
             hf_raw[start_x:stop_x, start_y:stop_y] = randint(-ground_height_max, ground_height_max)
             start_x += ground_width
             stop_x -= ground_width
@@ -271,9 +272,9 @@ def concentric_gap_terrain(difficulty: float, cfg: loco_hf_terrains_cfg.HfConcen
 def alternate_column_stakes_terrain(
     difficulty: float, cfg: loco_hf_terrains_cfg.HfDoubleColumnStakesTerrainCfg
 ) -> np.ndarray:
-    """生成沿 x、y 方向交替放置的双列梅花桩高度场（正方形桩）。"""
+    """Generate alternating double-column plum-blossom stakes height field (square stakes) along x and y directions."""
 
-    # 根据难度插值参数
+    # Interpolate parameters based on difficulty
     stake_side = cfg.stake_side_range[1] - difficulty * (
         cfg.stake_side_range[1] - cfg.stake_side_range[0]
     )
@@ -284,7 +285,7 @@ def alternate_column_stakes_terrain(
         cfg.column_gap_range[1] - cfg.column_gap_range[0]
     )
 
-    # 像素化参数
+    # Pixelation parameters
     width_pixels = int(cfg.size[0] / cfg.horizontal_scale)
     length_pixels = int(cfg.size[1] / cfg.horizontal_scale)
 
@@ -319,7 +320,7 @@ def alternate_column_stakes_terrain(
         hf_raw[x1:x2, y1:y2] = value
 
     def place_alternate_columns(start_pos: int, along_x: bool) -> None:
-        offset = column_gap_px // 2 # 用于交替偏移
+        offset = column_gap_px // 2 # For alternating offset
         step = stake_gap_px + stake_side_px
         while start_pos < (width_pixels if along_x else length_pixels):
             jitter = (
@@ -338,11 +339,11 @@ def alternate_column_stakes_terrain(
                 cx = (width_pixels // 2) + offset + jitter
                 paint_square(cx, cy, height_value)
 
-            # 更新偏移量以实现交替
+            # Update offset for alternation
             offset = -offset
             start_pos += step
 
-    # 沿 x 和 y 方向交替放置
+    # Place alternately along x and y directions
     place_alternate_columns(0, along_x=True)
     place_alternate_columns(0, along_x=False)
 
@@ -363,21 +364,21 @@ from isaaclab.terrains.trimesh.utils import make_border, make_plane
 def cross_inverted_pyramid_stairs_terrain(
     difficulty: float, cfg
 ) -> tuple[list[trimesh.Trimesh], np.ndarray]:
-    """生成十字形倒金字塔楼梯地形。
+    """Generate cross-shaped inverted pyramid stairs terrain.
     
-    台阶仅在 ±x, ±y 四个正方向存在，四个斜对角与中央平台等高。
+    Steps exist only in ±x, ±y directions; diagonals are level with the central platform.
     
     Args:
-        difficulty: 难度 (0-1)
-        cfg: MeshCrossInvertedPyramidStairsTerrainCfg 配置
+        difficulty: Difficulty (0-1)
+        cfg: MeshCrossInvertedPyramidStairsTerrainCfg Configuration
         
     Returns:
-        (mesh列表, 原点坐标)
+        (List of meshes, origin coordinates)
     """
-    # 解析难度相关参数
+    # Parse difficulty-related parameters
     step_height = cfg.step_height_range[0] + difficulty * (cfg.step_height_range[1] - cfg.step_height_range[0])
     
-    # 计算台阶数量
+    # Calculate number of steps
     num_steps_x = (cfg.size[0] - 2 * cfg.border_width - cfg.platform_width) // (2 * cfg.step_width) + 1
     num_steps_y = (cfg.size[1] - 2 * cfg.border_width - cfg.platform_width) // (2 * cfg.step_width) + 1
     num_steps = int(min(num_steps_x, num_steps_y))
@@ -385,73 +386,73 @@ def cross_inverted_pyramid_stairs_terrain(
     
     meshes_list = []
     
-    # 地形中心
+    # Terrain center
     terrain_center = [0.5 * cfg.size[0], 0.5 * cfg.size[1], 0.0]
     terrain_size = (cfg.size[0] - 2 * cfg.border_width, cfg.size[1] - 2 * cfg.border_width)
     
-    # 生成边框（与地面等高，在最高处）
+    # Generate border (level with ground, at the highest point)
     if cfg.border_width > 0.0:
         border_center = [terrain_center[0], terrain_center[1], -step_height / 2]
         border_inner_size = (terrain_size[0], terrain_size[1])
         border_meshes = make_border(cfg.size, border_inner_size, step_height, border_center)
         meshes_list += border_meshes
     
-    # 生成十字形台阶（使用 stair_width 作为台阶走廊宽度）
+    # Generate cross stairs (using stair_width as corridor width)
     for k in range(num_steps):
-        # 十字形: 只沿着 stair_width 宽度延伸
+        # Cross shape: Only extend along stair_width
         box_size = (cfg.stair_width, cfg.stair_width)
         
-        # 计算 box 位置和尺寸
+        # Calculate box position and dimensions
         box_z = terrain_center[2] - total_height / 2 - (k + 1) * step_height / 2.0
         box_offset = (k + 0.5) * cfg.step_width
         box_height = total_height - (k + 1) * step_height
         
-        # 上下方向 (±y)
+        # Vertical direction (±y)
         box_dims = (box_size[0], cfg.step_width, box_height)
-        # 上 (+y)
+        # Up (+y)
         box_pos = (terrain_center[0], terrain_center[1] + terrain_size[1] / 2.0 - box_offset, box_z)
         box_top = trimesh.creation.box(box_dims, trimesh.transformations.translation_matrix(box_pos))
-        # 下 (-y)
+        # Down (-y)
         box_pos = (terrain_center[0], terrain_center[1] - terrain_size[1] / 2.0 + box_offset, box_z)
         box_bottom = trimesh.creation.box(box_dims, trimesh.transformations.translation_matrix(box_pos))
         
-        # 左右方向 (±x)
+        # Horizontal direction (±x)
         box_dims = (cfg.step_width, box_size[1], box_height)
-        # 右 (+x)
+        # Right (+x)
         box_pos = (terrain_center[0] + terrain_size[0] / 2.0 - box_offset, terrain_center[1], box_z)
         box_right = trimesh.creation.box(box_dims, trimesh.transformations.translation_matrix(box_pos))
-        # 左 (-x)
+        # Left (-x)
         box_pos = (terrain_center[0] - terrain_size[0] / 2.0 + box_offset, terrain_center[1], box_z)
         box_left = trimesh.creation.box(box_dims, trimesh.transformations.translation_matrix(box_pos))
         
         meshes_list += [box_top, box_bottom, box_right, box_left]
     
-    # 中央平台
+    # Central platform
     center_platform_size = terrain_size[0] - 2 * num_steps * cfg.step_width
     box_dims = (center_platform_size, center_platform_size, step_height)
     box_pos = (terrain_center[0], terrain_center[1], terrain_center[2] - total_height - step_height / 2)
     box_middle = trimesh.creation.box(box_dims, trimesh.transformations.translation_matrix(box_pos))
     meshes_list.append(box_middle)
     
-    # 四个角落的平台（与中央平台等高）
-    # 角落区域大小（地形尺寸减去十字形区域）
+    # Four corner platforms (level with central platform)
+    # Corner area size (terrain size minus cross area)
     corner_size_x = (terrain_size[0] - cfg.stair_width) / 2
     corner_size_y = (terrain_size[1] - cfg.stair_width) / 2
     
-    # 角落平台高度 = 中央平台高度
+    # Corner platform height = Central platform height
     corner_box_height = step_height - 1.0
     corner_box_z = terrain_center[2] - total_height - step_height / 2 -1.0
     
-    # 四个角落位置
+    # Four corner positions
     corners = [
         (terrain_center[0] + cfg.stair_width / 2 + corner_size_x / 2, 
-         terrain_center[1] + cfg.stair_width / 2 + corner_size_y / 2),  # 右上
+         terrain_center[1] + cfg.stair_width / 2 + corner_size_y / 2),  # Top-right
         (terrain_center[0] - cfg.stair_width / 2 - corner_size_x / 2, 
-         terrain_center[1] + cfg.stair_width / 2 + corner_size_y / 2),  # 左上
+         terrain_center[1] + cfg.stair_width / 2 + corner_size_y / 2),  # Top-left
         (terrain_center[0] + cfg.stair_width / 2 + corner_size_x / 2, 
-         terrain_center[1] - cfg.stair_width / 2 - corner_size_y / 2),  # 右下
+         terrain_center[1] - cfg.stair_width / 2 - corner_size_y / 2),  # Bottom-right
         (terrain_center[0] - cfg.stair_width / 2 - corner_size_x / 2, 
-         terrain_center[1] - cfg.stair_width / 2 - corner_size_y / 2),  # 左下
+         terrain_center[1] - cfg.stair_width / 2 - corner_size_y / 2),  # Bottom-left
     ]
     
     for cx, cy in corners:
@@ -460,7 +461,7 @@ def cross_inverted_pyramid_stairs_terrain(
         corner_box = trimesh.creation.box(corner_dims, trimesh.transformations.translation_matrix(corner_pos))
         meshes_list.append(corner_box)
     
-    # 原点坐标（中央平台顶面）
+    # Origin coordinates (top surface of central platform)
     origin = np.array([terrain_center[0], terrain_center[1], -(num_steps + 1) * step_height])
     
     return meshes_list, origin

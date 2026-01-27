@@ -94,25 +94,25 @@ from isaaclab.terrains.sub_terrain_cfg import SubTerrainBaseCfg
 
 @configclass
 class MeshCrossInvertedPyramidStairsTerrainCfg(SubTerrainBaseCfg):
-    """十字形倒金字塔楼梯地形配置。
+    """Configuration for cross-shaped inverted pyramid stairs terrain.
     
-    台阶仅在 ±x, ±y 四个正方向存在，四个斜对角与中央平台等高。
-    地形边缘有边框，与地面等高。
+    Steps exist only in ±x, ±y directions; diagonals are level with the central platform.
+    Terrain edges have borders, level with the ground.
     """
 
     function = loco_hf_terrains.cross_inverted_pyramid_stairs_terrain
 
     border_width: float = 0.5
-    """边框宽度 (m)。Defaults to 0.5."""
+    """Border width (m). Defaults to 0.5."""
 
     step_height_range: tuple[float, float] = (0.05, 0.25)
-    """台阶高度范围 (m)。"""
+    """Range of step heights (m)."""
 
     step_width: float = 0.3
-    """单个台阶宽度 (m)。Defaults to 0.3."""
+    """Width of a single step (m). Defaults to 0.3."""
 
     platform_width: float = 2.0
-    """中央平台宽度 (m)。Defaults to 2.0."""
+    """Width of the central platform (m). Defaults to 2.0."""
 
     stair_width: float = 2.0
-    """十字形台阶走廊宽度 (m)。Defaults to 2.0."""
+    """Width of the cross-shaped stair corridor (m). Defaults to 2.0."""

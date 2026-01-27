@@ -4,7 +4,7 @@
 # SPDX-License-Identifier: BSD-3-Clause
 
 ##########################
-##      非对称AC版本      ##
+## Asymmetric AC version ##
 ##########################
 
 import math
@@ -75,7 +75,7 @@ class MySceneCfg(InteractiveSceneCfg):
         offset=RayCasterCfg.OffsetCfg(pos=(0.0, 0.0, 20.0)),
         ray_cast_drift_range = {"x":(0.2,0.2)},
         ray_alignment="yaw",
-        pattern_cfg=patterns.GridPatternCfg(resolution=0.05, size=[1.2, 0.8]),  # 分辨率0.05m，范围1.7mx1.1m，尺寸35x23
+        pattern_cfg=patterns.GridPatternCfg(resolution=0.05, size=[1.2, 0.8]),  # Resolution 0.05m, range 1.2x0.8m
         debug_vis=False,
         mesh_prim_paths=["/World/ground"],
     )
@@ -84,7 +84,7 @@ class MySceneCfg(InteractiveSceneCfg):
         offset=RayCasterCfg.OffsetCfg(pos=(0.0, 0.0, 20.0)),
         ray_cast_drift_range = {"x":(0.175,0.225),"y":(-0.025,0.025)},
         ray_alignment="yaw",
-        pattern_cfg=patterns.GridPatternCfg(resolution=0.05, size=[1.2, 0.8]),  # 分辨率0.05m，范围1.7mx1.1m，尺寸35x23
+        pattern_cfg=patterns.GridPatternCfg(resolution=0.05, size=[1.2, 0.8]),  # Resolution 0.05m, range 1.2x0.8m
         debug_vis=False,
         mesh_prim_paths=["/World/ground"],
     )
@@ -143,10 +143,10 @@ class CommandsCfg:
         ranges=mdp.TerrainAwareVelocityCommandCfg.Ranges(
             lin_vel_x=(0.0, 1.0), lin_vel_y=(-0.0, 0.0), ang_vel_z=(-1.0, 1.0), heading=(-math.pi, math.pi)
         ),
-        # 对于这些地形类型，heading=0
-        # 地形类型索引由 terrain_generator 的 sub_terrains 比例决定
+        # For these terrain types, heading=0
+        # Terrain type indices determined by sub_terrains proportions in terrain_generator
         # stonebridge(10%), stakes1(20%), stakes2(20%), hf_steppingstones(10%)
-        # 对应列索引: 8-9, 9-12, 13-16, 17-19 (共20列)
+        # Corresponding column indices: 8-9, 9-12, 13-16, 17-19 (total 20 columns)
         cardinal_heading_terrain_types=list(range(6, 20)),
     )
 
@@ -180,8 +180,8 @@ class ObservationsCfg:
         #     scale=10.0,
         # )
         def __post_init__(self):
-            self.enable_corruption = True   # 加噪（默认Fasle）
-            self.concatenate_terms = True   # 拼接（默认True）
+            self.enable_corruption = True   # Enable noise (default False)
+            self.concatenate_terms = True   # Concatenate (default True)
 
     # observation groups
     policy: PolicyCfg = PolicyCfg()
@@ -243,13 +243,13 @@ class ObservationsCfg:
         # actions_mean = ObsTerm(func=mdp.obs_action_mean)
         def __post_init__(self):
             self.history_length = 5
-            self.enable_corruption = True   # 加噪（默认Fasle）
-            self.concatenate_terms = True   # 拼接（默认True）
+            self.enable_corruption = True   # Enable noise (default False)
+            self.concatenate_terms = True   # Concatenate (default True)
     obs_his: ObsHisCfg = ObsHisCfg()
 
     @configclass
     class ObsHisSPRCfg(ObsGroup):
-        """SPR专用历史观测：存储历史观测用于多步self-prediction"""
+        """History observations for SPR: stores history for multi-step self-prediction."""
         base_ang_vel = ObsTerm(func=mdp.base_ang_vel, scale=0.2, noise=Unoise(n_min=-0.05, n_max=0.05))
         projected_gravity = ObsTerm(func=mdp.projected_gravity, noise=Unoise(n_min=-0.05, n_max=0.05))
         velocity_commands = ObsTerm(func=mdp.generated_commands, params={"command_name": "base_velocity"})
@@ -257,10 +257,10 @@ class ObservationsCfg:
         joint_vel = ObsTerm(func=mdp.joint_vel_rel, scale=0.05, noise=Unoise(n_min=-0.1, n_max=0.1))
         actions = ObsTerm(func=mdp.last_action)
         def __post_init__(self):
-            self.history_length = 10  # 存储更多历史步骤以支持多步SPR预测
+            self.history_length = 10  # Store more history steps to support multi-step SPR prediction
             self.enable_corruption = True
-            self.concatenate_terms = True   # 必须为True，否则rollout_storage不支持
-    obs_his_spr: ObsHisSPRCfg = ObsHisSPRCfg()  # SPR版历史观测
+            self.concatenate_terms = True   # Must be True, otherwise rollout_storage does not support it
+    obs_his_spr: ObsHisSPRCfg = ObsHisSPRCfg()  # SPR version history obs
 
 @configclass
 class EventCfg:
@@ -322,10 +322,10 @@ class EventCfg:
                 "pitch": (0.0, 0.0),
                 "yaw": (0.0, 0.0),
             },
-            # 对于这些地形类型，y=0, yaw=0
-            # 地形类型索引由 terrain_generator 的 sub_terrains 比例决定
+            # For these terrain types, y=0, yaw=0
+            # Terrain type indices determined by sub_terrains proportions in terrain_generator
             # stonebridge(10%), stakes1(20%), stakes2(20%), hf_steppingstones(10%)
-            # 对应列索引: 8-9, 9-12, 13-16, 17-19 (共20列)
+            # Corresponding column indices: 8-9, 9-12, 13-16, 17-19 (total 20 columns)
             "cardinal_yaw_terrain_types": list(range(6, 20)),
         },
     )
@@ -364,12 +364,6 @@ class RewardsCfg:
         weight=1.0,
         params={"command_name": "base_velocity", "std": 0.25}
     )
-    # track_combine_vel_exp = RewTerm(
-    #     func=mdp.track_lin_and_ang_vel_exp, 
-    #     weight=3.0,
-    #     params={"command_name": "base_velocity", "std": 0.4}
-    # )
-
     # -- penalties
     ang_vel_xy_l2 = RewTerm(
         func=mdp.ang_vel_xy_l2, 
@@ -380,7 +374,7 @@ class RewardsCfg:
         weight=-1.0,
         params={
             "threshold": 1,
-            "sensor_cfg": SceneEntityCfg("contact_forces", body_names=["(?!.*ankle.*).*"]), # 为了轻点踏地吗？
+            "sensor_cfg": SceneEntityCfg("contact_forces", body_names=["(?!.*ankle.*).*"]), # To tread lightly?
         },
     )
     undesired_contacts2 = RewTerm(
@@ -391,14 +385,6 @@ class RewardsCfg:
             "sensor_cfg": SceneEntityCfg("contact_forces", body_names=[".*_knee_link", ".*_hip_yaw_link"]),
         },
     )
-    # undesired_contacts_terminal = RewTerm(
-    #     func=mdp.undesired_contacts,
-    #     weight=-10.0,
-    #     params={
-    #         "threshold": 1,
-    #         "sensor_cfg": SceneEntityCfg("contact_forces", body_names=["torso_link", ".*_shoulder_.*_link", "pelvis"]),
-    #     },
-    # )
     dof_torques_l2 = RewTerm(
         func=mdp.joint_torques_l2, 
         weight=-1.5e-7,
@@ -458,28 +444,6 @@ class RewardsCfg:
             "sensor_cfg": SceneEntityCfg("contact_forces", body_names=".*_ankle_roll_link"),
         },
     )    
-    # Encourage feet to land on locally flat patches (uses contact positions + raycast sampling)
-    # flat_feet_contact = RewTerm(
-    #     func=mdp.feet_contact_flatness,
-    #     weight=0.2,
-    #     params={
-    #         "sensor_cfg": SceneEntityCfg("feet_contact", body_names=".*_ankle_roll_link"),
-    #         "patch_radius": 0.05,
-    #         "num_ring_samples": 8,
-    #         "max_height_variation": 0.02,
-    #         "reward_when_flat": 1.0,
-    #         "require_contact": True,
-    #     },
-    # )
-    # unflat_feet_penalty = RewTerm(
-    #     func=mdp.feet_scan_flatness,
-    #     weight=-0.25,
-    #     params={
-    #         "left_sensor_cfg": SceneEntityCfg("left_foot_scanner"),
-    #         "right_sensor_cfg": SceneEntityCfg("right_foot_scanner"),
-    #         "contact_sensor_cfg": SceneEntityCfg("feet_contact"),
-    #     }
-    # )
     # -- coordination (cross-body coordination)
     joint_coordination = RewTerm(
         func=mdp.joint_coordination_rel,
@@ -487,13 +451,13 @@ class RewardsCfg:
         params={
             "asset_cfg": SceneEntityCfg("robot"),
             "coord_joints": [
-                # 对侧协调：左腿前摆时右臂前摆（相同方向的相对运动）
+                # Contralateral coordination: Right arm swings forward when left leg swings forward (same direction relative motion)
                 ["left_hip_pitch_joint", "right_shoulder_pitch_joint"],
                 ["right_hip_pitch_joint", "left_shoulder_pitch_joint"],
             ],
             "coord_signs": [
-                [1.0, 1.0],  # 左髋和右肩：相同方向运动
-                [1.0, 1.0],  # 右髋和左肩：相同方向运动
+                [1.0, 1.0],  # Left hip and right shoulder: Move in same direction
+                [1.0, 1.0],  # Right hip and left shoulder: Move in same direction
             ],
         },
     )
@@ -624,39 +588,8 @@ class G1RoughEnvCfg(ManagerBasedRLEnvCfg):
         if self.scene.contact_forces is not None:
             self.scene.contact_forces.update_period = self.sim.dt
 
-        # check if terrain levels curriculum is enabled - if so, enable curriculum for terrain generator
-        # this generates terrains with increasing difficulty and is useful for training
         if self.scene.terrain.terrain_generator is not None:
             self.scene.terrain.terrain_generator.curriculum = True
-        
-        # 预训练取消注释, finetune 注释掉
-        # Randomization
-        # self.events.push_robot = None
-        # self.events.add_base_mass = None
-        # self.events.base_com = None
-        # # Observations
-        # self.observations.policy.base_ang_vel.noise=None
-        # self.observations.policy.projected_gravity.noise=None
-        # self.observations.policy.velocity_commands.noise=None
-        # self.observations.policy.joint_pos.noise=None
-        # self.observations.policy.joint_vel.noise=None
-        # self.observations.policy.actions.noise=None
-        # self.observations.scan_dot.height_scanner.noise=None
-
-
-        # finetune 取消注释，预训练注释掉
-        # self.events.reset_base.params= {
-        #     "pose_range": {"x": (-0.0, 0.0), "y": (-0.0, 0.0), "yaw": (0.0, 0.0)},
-        #     "velocity_range": {
-        #         "x": (0.0, 0.0),
-        #         "y": (0.0, 0.0),
-        #         "z": (0.0, 0.0),
-        #         "roll": (0.0, 0.0),
-        #         "pitch": (0.0, 0.0),
-        #         "yaw": (0.0, 0.0),
-        #     }
-        # }
-        # self.commands.base_velocity.ranges.heading = (0.0, 0.0)
 
 
 

@@ -18,6 +18,8 @@ class VAEMlpCnnActorCriticCfg:
     actor_hidden_dims=[512, 256, 128]
     critic_hidden_dims=[512, 256, 128]
     activation="elu"
+    action_clip = 20.0
+    std_max = -1.0
     
     # MLP Encoder 参数 (处理 obs_his)
     obs_encoder_input_dim=96*5     # obs_his 维度
@@ -43,26 +45,13 @@ class VAEMlpCnnActorCriticCfg:
     cnn_fc_hidden_dim=128                  # CNN FC 中间层维度
     
     # 其他 VAE 参数
-    action_clip = 20.0
-    std_max = -1.0
-    sample_times = 1
     beta = 0.2
     use_action_in_decoder = True
-    free_bits = 0.0
-    img_coef = 0.0
+
+    # Probabilistic Propagation 参数
+    sample_times = 1
     probabilistic_actor = True
     prob_beta = 1.0
-    # GMM 参数 (仅 gmm_k > 1 且 probabilistic_actor = True 时生效)
-    gmm_k = 1                     # GMM 子高斯数量
-    gmm_lambda = 0.85             # 方差拆分比例：位置散布占比
-    
-    # Cyclical Annealing Parameters
-    beta_annealing = False
-    beta_cycle = 10
-    beta_ratio = 0.5
-    beta_start = 0.05
-    beta_stop = 0.1
-    max_iterations = 10000 * 5
 
 @configclass
 class G1P3PPORunnerCfg(RslRlOnPolicyRunnerCfg):

@@ -9,369 +9,15 @@ from torch.distributions import Normal
 from typing import Optional
 
 from rl_p3.networks import MLP, EmpiricalNormalization
-from rl_p3.modules.probabilistic_actor import ProbabilisticActor, generate_gmm_centers
-
-def get_activation(name: str):
-    """获取激活函数"""
-    activations = {
-        "elu": nn.ELU(),
-        "relu": nn.ReLU(),
-        "leaky_relu": nn.LeakyReLU(0.1),
-        "tanh": nn.Tanh(),
-        "selu": nn.SELU(),
-    }
-    if name not in activations:
-        raise ValueError(f"Unknown activation: {name}. Available: {list(activations.keys())}")
-    return activations[name]
-
-
-def compute_same_padding(kernel_size: int, stride: int = 1) -> int:
-    """计算保持维度（或按stride缩放）所需的padding"""
-    return (kernel_size - 1) // 2
-
-
-def compute_conv_output_size(input_size: int, kernel_size: int, stride: int, padding: int) -> int:
-    """计算卷积输出尺寸"""
-    return (input_size + 2 * padding - kernel_size) // stride + 1
-
-
-class ScanCNNEncoder(nn.Module):
-    """
-    CNN 编码器：处理 scan_dot 高度图
-    
-    网络结构：
-        Input [B, 1, H, W]
-        -> Conv2d -> BN -> Act  (重复 N 层)
-        -> Flatten
-        -> FC -> Act -> FC_mu, FC_logvar
-        Output: mu, logvar [B, latent_dim]
-    """
-    def __init__(
-        self,
-        scan_height: int = 17,
-        scan_width: int = 11,
-        latent_dim: int = 20,
-        cnn_channels: list = [16, 32],      # 每层输出通道数，长度=层数
-        cnn_kernel_sizes: list = [5, 5],    # 每层卷积核大小
-        cnn_strides: list = [1, 1],         # 每层步长
-        cnn_activation: str = "elu",        # CNN 激活函数
-        fc_hidden_dim: int = 256,           # FC 中间层维度
-    ):
-        super().__init__()
-        self.scan_height = scan_height
-        self.scan_width = scan_width
-        self.latent_dim = latent_dim
-        
-        # === 构建 CNN 层 ===
-        # 格式：Conv -> BN -> Activation
-        self.convs = nn.ModuleList()
-        self.bns = nn.ModuleList()
-        self.activation = get_activation(cnn_activation)
-        
-        in_channels = 1
-        h, w = scan_height, scan_width
-        
-        for out_channels, kernel_size, stride in zip(cnn_channels, cnn_kernel_sizes, cnn_strides):
-            padding = compute_same_padding(kernel_size, stride)
-            self.convs.append(nn.Conv2d(in_channels, out_channels, kernel_size, stride, padding))
-            self.bns.append(nn.BatchNorm2d(out_channels))
-            # 更新尺寸
-            h = compute_conv_output_size(h, kernel_size, stride, padding)
-            w = compute_conv_output_size(w, kernel_size, stride, padding)
-            in_channels = out_channels
-        
-        # === 构建 FC 层 ===
-        cnn_flat_dim = in_channels * h * w
-        self.fc_hidden = nn.Linear(cnn_flat_dim, fc_hidden_dim)
-        self.fc_mu = nn.Linear(fc_hidden_dim, latent_dim)
-        self.fc_logvar = nn.Linear(fc_hidden_dim, latent_dim)
-        
-        self._init_weights()
-    
-    def _init_weights(self):
-        for conv in self.convs:
-            nn.init.orthogonal_(conv.weight, gain=0.1)
-            nn.init.zeros_(conv.bias)
-        nn.init.orthogonal_(self.fc_hidden.weight, gain=0.1)
-        nn.init.zeros_(self.fc_hidden.bias)
-        nn.init.orthogonal_(self.fc_mu.weight, gain=0.01)
-        nn.init.zeros_(self.fc_mu.bias)
-        nn.init.orthogonal_(self.fc_logvar.weight, gain=0.01)
-        nn.init.constant_(self.fc_logvar.bias, -1.0)
-    
-    def forward(self, scan_dot: torch.Tensor):
-        """
-        Args:
-            scan_dot: [batch, scan_height * scan_width]
-        Returns:
-            mu, logvar: [batch, latent_dim]
-        """
-        batch_size = scan_dot.shape[0]
-        x = scan_dot.view(batch_size, 1, self.scan_height, self.scan_width)
-        
-        # CNN: Conv -> BN -> Activation
-        for conv, bn in zip(self.convs, self.bns):
-            x = self.activation(bn(conv(x)))
-        
-        # Flatten -> FC
-        x = x.view(batch_size, -1)
-        x = self.activation(self.fc_hidden(x))
-        
-        mu = self.fc_mu(x)
-        logvar = self.fc_logvar(x).clamp(-5.0, 5.0)
-        
-        return mu, logvar
-
-
-class ScanCNNDecoder(nn.Module):
-    """
-    CNN 解码器：重构 scan_dot 高度图
-    
-    网络结构：
-        Input [B, input_dim]
-        -> FC -> Act -> FC -> Act
-        -> Reshape [B, C, H', W']
-        -> DeConv2d -> BN -> Act  (重复 N 层，最后一层无 BN/Act)
-        Output: [B, scan_height * scan_width]
-    """
-    def __init__(
-        self,
-        input_dim: int,  # esti_dim + total_latent_dim (+ action_dim if use_action)
-        scan_height: int = 17,
-        scan_width: int = 11,
-        cnn_channels: list = [16, 32],      # Encoder 的输出通道（反向使用）
-        cnn_kernel_sizes: list = [5, 5],    # 每层卷积核大小
-        cnn_strides: list = [1, 1],         # 每层步长
-        cnn_activation: str = "elu",        # CNN 激活函数
-        fc_hidden_dim: int = 256,           # FC 中间层维度
-    ):
-        super().__init__()
-        self.scan_height = scan_height
-        self.scan_width = scan_width
-        self.activation = get_activation(cnn_activation)
-        
-        # 计算 Encoder 各层的尺寸（从大到小）
-        # layer_sizes[i] = (h, w) 是第 i 层 Conv 输入的尺寸
-        layer_sizes = [(scan_height, scan_width)]
-        h, w = scan_height, scan_width
-        for kernel_size, stride in zip(cnn_kernel_sizes, cnn_strides):
-            padding = compute_same_padding(kernel_size, stride)
-            h = compute_conv_output_size(h, kernel_size, stride, padding)
-            w = compute_conv_output_size(w, kernel_size, stride, padding)
-            layer_sizes.append((h, w))
-        
-        # Encoder 最终输出尺寸
-        self.inner_h = layer_sizes[-1][0]
-        self.inner_w = layer_sizes[-1][1]
-        self.inner_channels = cnn_channels[-1]
-        
-        # === 构建 FC 层 ===
-        cnn_flat_dim = self.inner_channels * self.inner_h * self.inner_w
-        self.fc1 = nn.Linear(input_dim, fc_hidden_dim)
-        self.fc2 = nn.Linear(fc_hidden_dim, cnn_flat_dim)
-        
-        # === 构建 DeConv 层（反向） ===
-        # Decoder 需要从 layer_sizes[-1] 恢复到 layer_sizes[0]
-        # 反向遍历: cn -> ... -> c1 -> 1
-        self.deconvs = nn.ModuleList()
-        self.bns = nn.ModuleList()
-        
-        reversed_channels = list(reversed(cnn_channels))  # [cn, ..., c1]
-        reversed_kernels = list(reversed(cnn_kernel_sizes))
-        reversed_strides = list(reversed(cnn_strides))
-        reversed_sizes = list(reversed(layer_sizes))  # [inner, ..., original]
-        
-        in_channels = reversed_channels[0]
-        for i, (out_channels, kernel_size, stride) in enumerate(
-            zip(reversed_channels[1:] + [1], reversed_kernels, reversed_strides)
-        ):
-            padding = compute_same_padding(kernel_size, stride)
-            
-            # 当前层输入尺寸和目标输出尺寸
-            cur_h, cur_w = reversed_sizes[i]
-            target_h, target_w = reversed_sizes[i + 1]
-            
-            # 计算 output_padding 使得反卷积输出正好等于目标尺寸
-            # ConvTranspose2d: out = (in - 1) * stride - 2 * padding + kernel_size + output_padding
-            out_h = (cur_h - 1) * stride - 2 * padding + kernel_size
-            out_w = (cur_w - 1) * stride - 2 * padding + kernel_size
-            output_padding_h = target_h - out_h
-            output_padding_w = target_w - out_w
-            
-            # output_padding 必须在 [0, stride-1] 范围内
-            output_padding_h = max(0, min(output_padding_h, stride - 1))
-            output_padding_w = max(0, min(output_padding_w, stride - 1))
-            
-            self.deconvs.append(nn.ConvTranspose2d(
-                in_channels, out_channels, kernel_size, stride, padding, 
-                output_padding=(output_padding_h, output_padding_w)
-            ))
-            if out_channels != 1:  # 最后一层不加 BN
-                self.bns.append(nn.BatchNorm2d(out_channels))
-            in_channels = out_channels
-        
-        self._init_weights()
-    
-    def _init_weights(self):
-        nn.init.orthogonal_(self.fc1.weight, gain=0.1)
-        nn.init.zeros_(self.fc1.bias)
-        nn.init.orthogonal_(self.fc2.weight, gain=0.1)
-        nn.init.zeros_(self.fc2.bias)
-        for deconv in self.deconvs:
-            nn.init.orthogonal_(deconv.weight, gain=0.1)
-            nn.init.zeros_(deconv.bias)
-    
-    def forward(self, z: torch.Tensor):
-        """
-        Args:
-            z: [batch, input_dim]
-        Returns:
-            scan_recon: [batch, scan_height * scan_width]
-        """
-        batch_size = z.shape[0]
-        
-        # FC: input -> hidden -> cnn_flat
-        x = self.activation(self.fc1(z))
-        x = self.activation(self.fc2(x))
-        
-        # Reshape to [B, C, H, W]
-        x = x.view(batch_size, self.inner_channels, self.inner_h, self.inner_w)
-        
-        # DeConv: (DeConv -> BN -> Act) ... -> DeConv (最后一层无BN/Act)
-        for i, deconv in enumerate(self.deconvs):
-            x = deconv(x)
-            if i < len(self.bns):  # 不是最后一层
-                x = self.activation(self.bns[i](x))
-        
-        # Flatten
-        x = x.view(batch_size, -1)
-        return x
-
-
-class ScanMLPEncoder(nn.Module):
-    """
-    MLP 编码器：处理 scan_dot
-    
-    与 ScanCNNEncoder 接口一致，使用 MLP 替代 CNN 进行编码。
-    """
-    def __init__(
-        self,
-        scan_height: int = 17,
-        scan_width: int = 11,
-        latent_dim: int = 20,
-        hidden_dims: list = [256, 256],
-        activation: str = "elu",
-    ):
-        super().__init__()
-        self.scan_height = scan_height
-        self.scan_width = scan_width
-        self.latent_dim = latent_dim
-        
-        input_dim = scan_height * scan_width
-        # MLP 输出 mu + logvar
-        output_dim = latent_dim * 2
-        self.mlp = MLP(input_dim, output_dim, hidden_dims, activation)
-    
-    def forward(self, scan_dot: torch.Tensor):
-        """
-        Args:
-            scan_dot: [batch, scan_height * scan_width]
-        Returns:
-            mu, logvar: [batch, latent_dim]
-        """
-        output = self.mlp(scan_dot)
-        mu = output[:, :self.latent_dim]
-        logvar = output[:, self.latent_dim:].clamp(-5.0, 5.0)
-        return mu, logvar
-
-
-class ScanMLPDecoder(nn.Module):
-    """
-    MLP 解码器：重构 scan_dot
-    
-    与 ScanCNNDecoder 接口一致，使用 MLP 替代 CNN 进行解码。
-    """
-    def __init__(
-        self,
-        input_dim: int,  # scan_latent_dim (or more if use_full_decoder_input)
-        scan_height: int = 17,
-        scan_width: int = 11,
-        hidden_dims: list = [256, 256],
-        activation: str = "elu",
-    ):
-        super().__init__()
-        self.scan_height = scan_height
-        self.scan_width = scan_width
-        
-        output_dim = scan_height * scan_width
-        self.mlp = MLP(input_dim, output_dim, hidden_dims, activation)
-    
-    def forward(self, z: torch.Tensor):
-        """
-        Args:
-            z: [batch, input_dim]
-        Returns:
-            scan_recon: [batch, scan_height * scan_width]
-        """
-        return self.mlp(z)
-
-
-class ObsMLPEncoder(nn.Module):
-    """MLP 编码器：处理 obs_his"""
-    def __init__(
-        self,
-        input_dim: int,
-        latent_dim: int,
-        esti_dim: int,
-        hidden_dims: list = [256, 256],
-        activation: str = "elu",
-    ):
-        super().__init__()
-        self.latent_dim = latent_dim
-        self.esti_dim = esti_dim
-        
-        # MLP 输出 esti + mu + logvar
-        output_dim = esti_dim + latent_dim * 2
-        self.mlp = MLP(input_dim, output_dim, hidden_dims, activation)
-    
-    def forward(self, obs_his: torch.Tensor):
-        """
-        Args:
-            obs_his: [batch, obs_his_dim]
-        Returns:
-            esti: [batch, esti_dim]
-            mu: [batch, latent_dim]
-            logvar: [batch, latent_dim]
-        """
-        output = self.mlp(obs_his)
-        esti = output[:, :self.esti_dim]
-        mu = output[:, self.esti_dim:self.esti_dim + self.latent_dim]
-        logvar = output[:, self.esti_dim + self.latent_dim:]
-        # Clamp logvar to prevent numerical issues
-        logvar = logvar.clamp(-5.0, 5.0)
-        return esti, mu, logvar
-
-
-class ObsMLPDecoder(nn.Module):
-    """MLP 解码器：重构 obs"""
-    def __init__(
-        self,
-        input_dim: int,  # esti_dim + total_latent_dim (+ action_dim if use_action)
-        output_dim: int,  # obs_recon_dim
-        hidden_dims: list = [256, 256],
-        activation: str = "elu",
-    ):
-        super().__init__()
-        self.mlp = MLP(input_dim, output_dim, hidden_dims, activation)
-    
-    def forward(self, z: torch.Tensor):
-        """
-        Args:
-            z: [batch, input_dim]
-        Returns:
-            obs_recon: [batch, output_dim]
-        """
-        return self.mlp(z)
+from rl_p3.modules.probabilistic_actor import ProbabilisticActor
+from rl_p3.modules.vae_encoders_decoders import (
+    ScanCNNEncoder,
+    ScanCNNDecoder,
+    ScanMLPEncoder,
+    ScanMLPDecoder,
+    ObsMLPEncoder,
+    ObsMLPDecoder,
+)
 
 
 class ActorCriticVAEMlpCnn(nn.Module):
@@ -418,20 +64,9 @@ class ActorCriticVAEMlpCnn(nn.Module):
         beta=0.1,
         use_action_in_decoder=False,
         init_noise_std=1.0,
-        free_bits=0,
-        img_coef=0,
         noise_std_type: str = "scalar",
         probabilistic_actor: bool = False,
         prob_beta: float = 1.0,
-        # GMM 参数 (仅 gmm_k > 1 且 probabilistic_actor = True 时生效)
-        gmm_k: int = 1,               # GMM 子高斯数量
-        gmm_lambda: float = 0.8,      # 方差拆分比例：位置散布占比
-        beta_annealing: bool = False,
-        beta_cycle: int = 4,
-        beta_ratio: float = 0.5,
-        beta_start: float = 0.0,
-        beta_stop: float = 0.1,
-        max_iterations: int = 10000,
         **kwargs,
     ):
         if kwargs:
@@ -455,8 +90,6 @@ class ActorCriticVAEMlpCnn(nn.Module):
         self.beta = beta
         self.use_action_in_decoder = use_action_in_decoder
         self.scan_decoder_use_full_input = scan_decoder_use_full_input
-        self.free_bits = free_bits
-        self.img_coef = img_coef
         self.num_actions = num_actions
 
         # 获取观测维度
@@ -544,8 +177,6 @@ class ActorCriticVAEMlpCnn(nn.Module):
         # === 构建 Actor ===
         self.probabilistic_actor = probabilistic_actor
         self.prob_beta = prob_beta
-        self.gmm_k = gmm_k
-        self.gmm_lambda = gmm_lambda
         actor_input_dim = num_actor_obs + esti_dim + self.latent_dim
         if self.probabilistic_actor:
             self.actor = ProbabilisticActor(actor_input_dim, num_actions, actor_hidden_dims, activation)
@@ -578,14 +209,6 @@ class ActorCriticVAEMlpCnn(nn.Module):
         else:
             raise ValueError(f"Unknown standard deviation type: {self.noise_std_type}. Should be 'scalar' or 'log'")
 
-        # === Cyclical Annealing ===
-        self.beta_annealing = beta_annealing
-        self.beta_cycle = beta_cycle
-        self.beta_ratio = beta_ratio
-        self.beta_start = beta_start
-        self.beta_stop = beta_stop
-        self.max_iterations = max_iterations
-        self.iter_count = 0
 
         # === Action Distribution ===
         self.distribution = None
@@ -669,8 +292,8 @@ class ActorCriticVAEMlpCnn(nn.Module):
             self.latent = reparameterize(latent_mu, latent_var)
             input_tensor = torch.cat([actor_obs, esti, self.latent], dim=1).detach()
             if self.probabilistic_actor:
-                # ProbabilisticActor 返回 (mean, var)，此处只用 mean，忽略 var
-                action_means, _ = self.actor(input_tensor, torch.zeros_like(input_tensor))
+                # sample_times > 1 时使用蒙特卡洛采样，不传播方差
+                action_means, _ = self.actor(input_tensor, None, propagate_var=False)
             else:
                 action_means = self.actor.forward(input_tensor)
             self.action_means = action_means.clip(-self.action_clip, self.action_clip)
@@ -692,120 +315,32 @@ class ActorCriticVAEMlpCnn(nn.Module):
             log_prob = torch.log(prob) - prob_offset.squeeze(1)
             
         elif self.probabilistic_actor:
-            # Probabilistic Actor Mode
-            # 根据 gmm_k 选择单一矩传播模式或 GMM + 矩传播模式
             obs_actor = self.get_actor_obs(obs)
+            obs_mu_actor = obs_actor
+            obs_var_actor = torch.zeros_like(obs_mu_actor)
             
-            if self.gmm_k > 1:
-                # === GMM + ProbabilisticActor 模式 ===
-                # Step 1: 生成 K 个子高斯中心
-                K = self.gmm_k
-                batch = self.latent_mu.shape[0]
-                action_dim = self.num_actions
-                
-                # 将 logvar 转换为 var
-                latent_var = torch.exp(self.latent_var)  # [batch, latent_dim]
-                
-                # 使用 GMM 拆解
-                mu_k, var_sub = generate_gmm_centers(
-                    self.latent_mu, latent_var, K, self.gmm_lambda
-                )  # mu_k: [batch * K, latent_dim], var_sub: [batch, latent_dim]
-                
-                # Step 2: 扩展其他输入到 batch * K
-                obs_mu_actor = obs_actor.unsqueeze(1).expand(-1, K, -1).reshape(batch * K, -1)
-                obs_var_actor = torch.zeros_like(obs_mu_actor)
-                
-                esti_mu = self.esti.unsqueeze(1).expand(-1, K, -1).reshape(batch * K, -1)
-                esti_var = torch.zeros_like(esti_mu)
-                
-                var_sub_expanded = var_sub.unsqueeze(1).expand(-1, K, -1).reshape(batch * K, -1)
-                
-                # Step 3: 构造输入并通过 ProbabilisticActor
-                input_mu = torch.cat([obs_mu_actor, esti_mu, mu_k], dim=1).detach()
-                input_var = torch.cat([obs_var_actor, esti_var, var_sub_expanded], dim=1).detach()
-                
-                action_mean_k_flat, action_var_k_flat = self.actor(input_mu, input_var)
-                action_mean_k_flat = action_mean_k_flat.clip(-self.action_clip, self.action_clip)
-                
-                # 加上学习的噪声标准差
-                if self.std_max > 0.01:
-                    std_learn = self.std.clamp(min=1e-6, max=self.std_max)
-                else:
-                    std_learn = self.std.clamp(min=1e-6)
-                
-                # 每个子高斯的总方差 = 传播方差 + 学习噪声方差
-                total_var_k_flat = action_var_k_flat + std_learn ** 2  # [batch * K, action_dim]
-                total_std_k_flat = torch.sqrt(total_var_k_flat.clamp(min=1e-6))
-                
-                # Step 4: 扩展 action 到 batch * K 并分别计算 log_prob
-                action_expanded = action.unsqueeze(1).expand(-1, K, -1).reshape(batch * K, -1)  # [batch * K, action_dim]
-                
-                # 为每个子高斯创建分布并计算 log_prob
-                distributions_k = Normal(action_mean_k_flat, total_std_k_flat)
-                log_prob_k_per_dim = distributions_k.log_prob(action_expanded)  # [batch * K, action_dim]
-                log_prob_k = log_prob_k_per_dim.sum(dim=1)  # [batch * K]
-                log_prob_k = log_prob_k.reshape(batch, K)  # [batch, K]
-                
-                # Step 5: 按方差倒数加权平均 log_prob
-                # 权重: w_k ∝ 1 / total_var_k (方差越小，权重越大)
-                total_var_k = total_var_k_flat.reshape(batch, K, action_dim)  # [batch, K, action_dim]
-                # 使用各维度方差之和作为权重基准
-                var_sum_k = total_var_k.sum(dim=2)  # [batch, K]
-                weights_k = 1.0 / var_sum_k.clamp(min=1e-6)  # [batch, K]
-                weights_k = weights_k / weights_k.sum(dim=1, keepdim=True)  # 归一化 [batch, K]
-                
-                # 加权平均 log_prob
-                log_prob = (weights_k * log_prob_k).sum(dim=1)  # [batch]
-                
-                # Step 6: 计算混合后的均值和方差（用于 act/entropy 等）
-                action_mean_k = action_mean_k_flat.reshape(batch, K, action_dim)  # [batch, K, action_dim]
-                action_var_k = total_var_k  # [batch, K, action_dim]
-                
-                # 加权均值: sum(w_k * mu_k)
-                weights_expanded = weights_k.unsqueeze(2)  # [batch, K, 1]
-                self.a_mean = (weights_expanded * action_mean_k).sum(dim=1)  # [batch, action_dim]
-                
-                # 加权方差: E[Var] + Var[E]
-                within_var = (weights_expanded * action_var_k).sum(dim=1)  # [batch, action_dim]
-                mean_diff_sq = (action_mean_k - self.a_mean.unsqueeze(1)) ** 2  # [batch, K, action_dim]
-                between_var = (weights_expanded * mean_diff_sq).sum(dim=1)  # [batch, action_dim]
-                total_var = within_var + between_var
-                self.a_std = torch.sqrt(total_var.clamp(min=1e-6))
-                
-                # 保存混合后的分布（用于 entropy 等）
-                self.distribution = Normal(self.a_mean, self.a_std)
-                self.action_means = self.a_mean
-                
-                # 直接返回，跳过后面的 log_prob 计算
-                return log_prob
-                
+            esti_mu = self.esti
+            esti_var = torch.zeros_like(esti_mu)
+            
+            latent_sigma_sq = torch.exp(self.latent_var)
+            
+            input_mu = torch.cat([obs_mu_actor, esti_mu, self.latent_mu], dim=1).detach()
+            input_var = torch.cat([obs_var_actor, esti_var, latent_sigma_sq], dim=1).detach()
+            
+            action_mean, action_prop_var = self.actor(input_mu, input_var)
+            self.action_means = action_mean.clip(-self.action_clip, self.action_clip)
+            
+            if self.std_max > 0.01:
+                std_learn = self.std.clamp(min=1e-6, max=self.std_max)
             else:
-                # === 原有的单一矩传播模式 (gmm_k=1) ===
-                obs_mu_actor = obs_actor
-                obs_var_actor = torch.zeros_like(obs_mu_actor)
-                
-                esti_mu = self.esti
-                esti_var = torch.zeros_like(esti_mu)
-                
-                latent_sigma_sq = torch.exp(self.latent_var)
-                
-                input_mu = torch.cat([obs_mu_actor, esti_mu, self.latent_mu], dim=1).detach()
-                input_var = torch.cat([obs_var_actor, esti_var, latent_sigma_sq], dim=1).detach()
-                
-                action_mean, action_prop_var = self.actor(input_mu, input_var)
-                self.action_means = action_mean.clip(-self.action_clip, self.action_clip)
-                
-                if self.std_max > 0.01:
-                    std_learn = self.std.clamp(min=1e-6, max=self.std_max)
-                else:
-                    std_learn = self.std.clamp(min=1e-6)
-                
-                total_var = self.prob_beta*action_prop_var + std_learn**2
-                total_std = torch.sqrt(total_var)
-                
-                self.distribution = Normal(self.action_means, total_std)
-                self.a_mean = self.action_means
-                self.a_std = total_std
+                std_learn = self.std.clamp(min=1e-6)
+            
+            total_var = self.prob_beta*action_prop_var + std_learn**2
+            total_std = torch.sqrt(total_var)
+            
+            self.distribution = Normal(self.action_means, total_std)
+            self.a_mean = self.action_means
+            self.a_std = total_std
             
             log_prob_sampled_actions = self.distribution.log_prob(action)
             log_prob = torch.sum(log_prob_sampled_actions, dim=1)
@@ -871,8 +406,8 @@ class ActorCriticVAEMlpCnn(nn.Module):
                 # Plot 模式: 采样 latent，使用普通 MLP 前向
                 latent = reparameterize(latent_mu, latent_var).detach()
                 input_tensor = torch.cat([obs_actor, esti, latent], dim=1).detach()
-                # 使用 actor 的第一个输出（mu），忽略 var
-                action_mean, _ = self.actor(input_tensor, torch.zeros_like(input_tensor))
+                # 不传播方差，使用确定性前向
+                action_mean, _ = self.actor(input_tensor, None, propagate_var=False)
             else:
                 # 训练模式: 使用概率传播
                 obs_mu_actor = obs_actor
@@ -917,18 +452,11 @@ class ActorCriticVAEMlpCnn(nn.Module):
         if self.probabilistic_actor:
             obs_actor = self.get_actor_obs(obs)
             obs_actor = self.actor_obs_normalizer(obs_actor)
-            obs_mu_actor = obs_actor
-            obs_var_actor = torch.zeros_like(obs_mu_actor)
             
-            esti_mu = esti
-            esti_var = torch.zeros_like(esti_mu)
+            input_mu = torch.cat([obs_actor, esti, latent_mu], dim=1).detach()
             
-            latent_sigma_sq = torch.exp(latent_var)
-            
-            input_mu = torch.cat([obs_mu_actor, esti_mu, latent_mu], dim=1).detach()
-            input_var = torch.cat([obs_var_actor, esti_var, latent_sigma_sq], dim=1).detach()
-            
-            action_mean, _ = self.actor(input_mu, input_var)
+            # 推理模式不传播方差
+            action_mean, _ = self.actor(input_mu, None, propagate_var=False)
             
             # 重构 scan_dot
             if self.scan_decoder_use_full_input:
@@ -1062,36 +590,8 @@ class ActorCriticVAEMlpCnn(nn.Module):
         obs_kld = -0.5 * torch.mean(1 + self.obs_latent_logvar - self.obs_latent_mu**2 - self.obs_latent_logvar.exp(), dim=1)
         scan_kld = -0.5 * torch.mean(1 + self.scan_latent_logvar - self.scan_latent_mu**2 - self.scan_latent_logvar.exp(), dim=1)
         kld_loss = (obs_kld + scan_kld) / 2
-        kld_loss = torch.clamp_min(kld_loss, self.free_bits)
 
-        # 图像梯度损失（针对 scan_dot）
-        image_dim = scan_dim
-        recons_image = recons_scan
-        obs_image = target_scan
-        
-        batch_size = recons_image.shape[0]
-        recons_image_2d = recons_image.view(batch_size, self.scan_height, self.scan_width)
-        obs_image_2d = obs_image.view(batch_size, self.scan_height, self.scan_width)
-        
-        def compute_image_grad_loss(recons_img, target_img):
-            recons_grad_x = recons_img[:, :, 1:] - recons_img[:, :, :-1]
-            target_grad_x = target_img[:, :, 1:] - target_img[:, :, :-1]
-            recons_grad_y = recons_img[:, 1:, :] - recons_img[:, :-1, :]
-            target_grad_y = target_img[:, 1:, :] - target_img[:, :-1, :]
-            grad_loss_x = functional.mse_loss(recons_grad_x, target_grad_x, reduction="none").mean((-1, -2))
-            grad_loss_y = functional.mse_loss(recons_grad_y, target_grad_y, reduction="none").mean((-1, -2))
-            return (grad_loss_x + grad_loss_y) / 2
-        
-        image_grad_loss = compute_image_grad_loss(recons_image_2d, obs_image_2d)
-        image_grad_loss = image_grad_loss.clamp(0, 1.0)
-
-        # Update beta if annealing is enabled
-        current_beta = self.beta
-        if self.beta_annealing:
-            current_beta = self._compute_beta()
-            self.iter_count += 1
-
-        loss = recons_loss.mean(-1) + est_loss.mean(-1) + current_beta * kld_loss.mean(-1) + self.img_coef * image_grad_loss.mean(-1)
+        loss = recons_loss.mean(-1) + est_loss.mean(-1) + self.beta * kld_loss.mean(-1)
         
         return {
             "loss": loss,
@@ -1100,23 +600,8 @@ class ActorCriticVAEMlpCnn(nn.Module):
             "scan_recon_loss": scan_recons_loss,  # 独立的 scan 重构损失
             "esti_loss": est_loss,
             "kld_loss": kld_loss,
-            "edge_loss": image_grad_loss,
-            "beta": current_beta,
         }
 
-    def _compute_beta(self):
-        if self.beta_cycle == 0:
-            return self.beta_stop
-            
-        cycle_len = self.max_iterations / self.beta_cycle
-        current_cycle_progress = (self.iter_count % cycle_len) / cycle_len
-        
-        if current_cycle_progress < self.beta_ratio:
-            beta = self.beta_start + (self.beta_stop - self.beta_start) * (current_cycle_progress / self.beta_ratio)
-        else:
-            beta = self.beta_stop
-            
-        return beta
 
 
 def expand_shape(tensor: torch.Tensor, times):

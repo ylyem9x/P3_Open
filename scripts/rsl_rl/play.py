@@ -7,7 +7,6 @@
 
 """Launch Isaac Sim Simulator first."""
 
-from plot import *
 import argparse
 import sys
 import os
@@ -16,15 +15,14 @@ import os
 current_dir = os.path.dirname(os.path.abspath(__file__))
 project_root = os.path.dirname(os.path.dirname(current_dir))  # 获取项目根目录
 sys.path.insert(0, project_root)
-import argparse
+
 from isaaclab.app import AppLauncher
 
 # local imports
 import cli_args  # isort: skip
 
 # add argparse arguments
-parser = argparse.ArgumentParser(description="Train an RL agent with RSL-RL.")
-parser.add_argument("--save_attention_weights", type=bool, default=False)
+parser = argparse.ArgumentParser(description="Play an RL agent with RSL-RL.")
 parser.add_argument("--video", action="store_true", default=False, help="Record videos during training.")
 parser.add_argument("--video_length", type=int, default=200, help="Length of the recorded video (in steps).")
 parser.add_argument(
@@ -42,6 +40,7 @@ parser.add_argument(
     help="Use the pre-trained checkpoint from Nucleus.",
 )
 parser.add_argument("--real-time", action="store_true", default=False, help="Run in real-time, if possible.")
+parser.add_argument("--visualize_scan", action="store_true", default=False, help="Visualize scan dots.")
 # append RSL-RL cli arguments
 cli_args.add_rsl_rl_args(parser)
 # append AppLauncher cli args
@@ -62,12 +61,10 @@ simulation_app = app_launcher.app
 """Rest everything follows."""
 
 import gymnasium as gym
-import os
 import time
 import torch
 
-from rl_p3.runners import DistillationRunner, OnPolicyRunner
-from scripts.rsl_rl.plot import *
+from rl_p3.runners import OnPolicyRunner
 
 from isaaclab.envs import (
     DirectMARLEnv,
@@ -80,6 +77,8 @@ from isaaclab.utils.assets import retrieve_file_path
 from isaaclab.utils.dict import print_dict
 from isaaclab.utils.pretrained_checkpoint import get_published_pretrained_checkpoint
 from isaaclab.markers import VisualizationMarkers, VisualizationMarkersCfg
+from isaaclab.managers import SceneEntityCfg
+from isaaclab.utils.math import quat_apply_yaw
 import isaaclab.sim as sim_utils
 
 from isaaclab_rl.rsl_rl import RslRlBaseRunnerCfg, RslRlVecEnvWrapper, export_policy_as_jit, export_policy_as_onnx
@@ -102,6 +101,77 @@ def create_scan_visualizer() -> VisualizationMarkers:
         },
     )
     return VisualizationMarkers(marker_cfg)
+
+
+def visualize_scan_dots(obs: dict, env, scan_visualizer: VisualizationMarkers) -> None:
+    """
+    从观测中提取 scan_dot 数据，转换到世界坐标系并可视化。
+    
+    Args:
+        obs: 包含 "scan_dot" 键的观测字典
+        env: 包装后的环境（RslRlVecEnvWrapper）
+        scan_visualizer: 可视化标记器
+    """
+    if "scan_dot" not in obs:
+        return
+    
+    scan_t = obs["scan_dot"]
+    
+    # 获取机器人的世界位姿
+    robot_data = env.unwrapped.scene[SceneEntityCfg("robot").name].data
+    robot_pos_w = robot_data.root_pos_w  # [num_envs, 3]
+    robot_rot_w = robot_data.root_quat_w  # [num_envs, 4] in xyzw format
+    
+    # 重建 Z 坐标: z_world = -scan_dot/10 - offset
+    z_world = -scan_t / 10 - 0.81
+    
+    # 构建 XY 网格匹配传感器模式
+    if scan_t.dim() != 2:
+        raise RuntimeError(f"Unexpected scan_dot shape: {scan_t.shape}")
+    
+    num_envs, num_points = scan_t.shape
+    
+    # 创建网格模式: size=(1.2, 0.8), resolution=0.05
+    resolution = 0.05
+    size_x, size_y = 1.2, 0.8
+    offset = 0.2
+    x = torch.arange(
+        start=-size_x / 2 + offset, 
+        end=size_x / 2 + offset + 1.0e-9, 
+        step=resolution, 
+        device=scan_t.device, 
+        dtype=scan_t.dtype
+    )
+    y = torch.arange(
+        start=-size_y / 2, 
+        end=size_y / 2 + 1.0e-9, 
+        step=resolution, 
+        device=scan_t.device, 
+        dtype=scan_t.dtype
+    )
+    grid_x, grid_y = torch.meshgrid(x, y, indexing="xy")
+    
+    grid_xy = torch.stack([grid_x.flatten(), grid_y.flatten()], dim=-1)  # [N, 2]
+    grid_xy_t = grid_xy.unsqueeze(0).repeat(num_envs, 1, 1)  # [num_envs, N, 2]
+    
+    # XY 在机器人坐标系，Z 在世界坐标系
+    scan_in_robot_frame = torch.stack([grid_xy_t[..., 0], grid_xy_t[..., 1], z_world], dim=-1)
+    
+    # 展平进行批处理
+    N, B, _ = scan_in_robot_frame.shape
+    quat_expanded = robot_rot_w.unsqueeze(1).expand(N, B, 4).reshape(N * B, 4).to(torch.float)
+    points_reshaped = scan_in_robot_frame.reshape(N * B, 3)
+    
+    # 应用旋转: 从机器人坐标系转换到世界坐标系
+    points_rotated = quat_apply_yaw(quat_expanded, points_reshaped)
+    points_rotated = points_rotated.reshape(N, B, 3)
+    
+    # 平移到世界坐标: 加上机器人位置
+    scan_world = points_rotated + robot_pos_w.unsqueeze(1)
+    
+    # 展平所有环境的标记为单一列表进行可视化
+    marker_positions = scan_world.reshape(-1, 3).float()
+    scan_visualizer.visualize(marker_positions, marker_indices=None)
 
 @hydra_task_config(args_cli.task, args_cli.agent)
 def main(env_cfg: ManagerBasedRLEnvCfg | DirectRLEnvCfg | DirectMARLEnvCfg, agent_cfg: RslRlBaseRunnerCfg):
@@ -200,133 +270,29 @@ def main(env_cfg: ManagerBasedRLEnvCfg | DirectRLEnvCfg | DirectMARLEnvCfg, agen
     # reset environment
     obs = env.get_observations()
     timestep = 0
-    attention_weights_list = []
-    if args_cli.save_attention_weights:
-        # simulate environment
-        while simulation_app.is_running():
-            start_time = time.time()
-            # run everything in inference mode
-            with torch.inference_mode():
-                # agent stepping
-                actions, attention_weights = policy(obs)
-                attention_weights_list.append(attention_weights.cpu().numpy())
-                # env stepping
-                obs, _, _, _ = env.step(actions)
-            if args_cli.video: 
-                timestep += 1
-                # Exit the play loop after recording one video
-                if timestep == args_cli.video_length:
-                    break
-            
-            # time delay for real-time evaluation
-            sleep_time = dt - (time.time() - start_time)
-            if args_cli.real_time and sleep_time > 0:
-                time.sleep(sleep_time)
-    else:
-        # 初始化正态性检验累积统计器 (假设 29 个动作维度)
-        # normality_tracker = NormalityTracker(n_dims=29)
-        linearity_tracker = LinearityTracker()
 
-        while simulation_app.is_running():
-            start_time = time.time()
-            timestep += 1
-            # run everything in inference mode
-            with torch.inference_mode():
-                # agent stepping
-                actions, scan_dot = policy(obs)
-                # plot_latent(runner.alg.policy, obs, path="logs/rsl_rl/g1_ame/latent", cur_step=timestep, id=1)
-                plot_dis2(runner.alg.policy, obs, path="logs/dis", name=timestep, id=1)
-                # plot_dis2_compare(runner.alg.policy, obs, path="logs/dis", name=timestep, action_id=[4, 5], id=1)
-                plot_corrmatrix(runner.alg.policy, obs, path="logs/dis", name=timestep, id=1)
-                plot_latent_linearity(runner.alg.policy, obs, path="logs/dis", name=timestep, id=1)
-                # 执行正态性检验并累积统计
-                # w_stats, p_values, normality_result = check_action_normality(
-                #     runner.alg.policy, obs, path="logs/dis", name=timestep, 
-                #     times=5000, id=1, save_plot=False, verbose=False
-                # )
-                # normality_tracker.update(w_stats, p_values, normality_result)
-                
-                # # 每隔 10 步打印一次累积统计
-                # if timestep % 10 == 0:
-                #     normality_tracker.print_summary()
-
-                result = plot_latent_linearity(runner.alg.policy, obs, path="logs/dis", 
-                                       name=timestep, id=1, save_plot=False, verbose=False)
-                linearity_tracker.update(result)
+    # 主仿真循环
+    while simulation_app.is_running():
+        start_time = time.time()
+        timestep += 1
         
-                # 每隔 10 步打印一次累积统计
-                if timestep % 10 == 0:
-                    linearity_tracker.print_summary()
-
-                linearity_tracker.save_plot(path="logs/dis", name="final")
-                
-                scan_t = scan_dot
-                scan_t = obs["scan_dot"]
-                # print(obs["scan_dot"][0].cpu().numpy())
-                from isaaclab.managers import SceneEntityCfg
-                from isaaclab.utils.math import quat_apply_inverse, quat_apply_yaw
-                
-                # Get robot's world pose
-                robot_data = env.unwrapped.scene[SceneEntityCfg("robot").name].data
-                robot_pos_w = robot_data.root_pos_w  # [num_envs, 3]
-                robot_rot_w = robot_data.root_quat_w  # [num_envs, 4] in xyzw format
-                
-                # Reconstruct Z coordinate: z_world = sensor_height - scan_dot - offset
-                z_world = - scan_t/10 - 0.81
-                
-                # Build XY grid matching the sensor pattern (resolution=0.1, size=(1.7, 1.1))
-                if scan_t.dim() == 2:
-                    num_envs, num_points = scan_t.shape
-                    
-                    # Create grid pattern: size=(1.7, 1.1), resolution=0.1
-                    resolution = 0.05
-                    size_x, size_y = 1.2, 0.8
-                    offset = 0.2
-                    x = torch.arange(start=-size_x / 2 + offset, end=size_x / 2 + offset + 1.0e-9, step=resolution, device=scan_t.device, dtype=scan_t.dtype)
-                    y = torch.arange(start=-size_y / 2, end=size_y / 2 + 1.0e-9, step=resolution, device=scan_t.device, dtype=scan_t.dtype)
-                    grid_x, grid_y = torch.meshgrid(x, y, indexing="xy")
-                    
-                    grid_xy = torch.stack([grid_x.flatten(), grid_y.flatten()], dim=-1)  # [N, 2]
-                    grid_xy_t = grid_xy.unsqueeze(0).repeat(num_envs, 1, 1)  # [num_envs, N, 2]
-                    
-                    # XY in robot frame, Z in world frame
-                    scan_in_robot_frame = torch.stack([grid_xy_t[..., 0], grid_xy_t[..., 1], z_world], dim=-1)
-                else:
-                    raise RuntimeError(f"Unexpected scan_dot shape: {scan_t.shape}")
-
-                # Flatten for batch processing
-                N, B, _ = scan_in_robot_frame.shape
-                quat_expanded = robot_rot_w.unsqueeze(1).expand(N, B, 4).reshape(N*B, 4).to(torch.float)
-                points_reshaped = scan_in_robot_frame.reshape(N*B, 3)
-                
-                # Apply rotation: convert from robot frame to world frame
-                points_rotated = quat_apply_yaw(quat_expanded, points_reshaped)
-                points_rotated = points_rotated.reshape(N, B, 3)
-                
-                # Translate to world: add robot position
-                scan_world = points_rotated + robot_pos_w.unsqueeze(1)
-
-                # Flatten all envs' markers into a single list for visualization
-                marker_positions = scan_world.reshape(-1, 3).float()
-                scan_visualizer.visualize(marker_positions, marker_indices=None)
-
-                # env stepping
-                obs, reward, _, _ = env.step(actions)
-                
-            # Exit the play loop after recording one video
-            # if timestep == args_cli.video_length:
-            #     break
+        with torch.inference_mode():
+            actions, _ = policy(obs)
             
-            # time delay for real-time evaluation
-            sleep_time = dt - (time.time() - start_time)
-            if args_cli.real_time and sleep_time > 0:
-                time.sleep(sleep_time)
+            # 可视化 scan dots（如果启用）
+            if args_cli.visualize_scan:
+                visualize_scan_dots(obs, env, scan_visualizer)
+            
+            obs, _, _, _ = env.step(actions)
+        
+        # 视频录制完成后退出
+        if args_cli.video and timestep >= args_cli.video_length:
+            break
+        
+        sleep_time = dt - (time.time() - start_time)
+        if args_cli.real_time and sleep_time > 0:
+            time.sleep(sleep_time)
 
-    # 仿真结束后保存注意力权重
-    if len(attention_weights_list) > 0:
-        import numpy as np
-        np.save('attention_weights.npy', np.array(attention_weights_list))
-        print(f"[INFO] Attention weights saved to attention_weights.npy, shape: {np.array(attention_weights_list).shape}")
     # close the simulator
     env.close()
 

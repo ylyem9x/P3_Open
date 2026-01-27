@@ -686,58 +686,6 @@ class G1RoughEnvCfg_PLAY(G1RoughEnvCfg):
             }
         }
 
-        # reduce the number of terrains to save memory
-        if self.scene.terrain.terrain_generator is not None:
-            self.scene.terrain.terrain_generator.num_rows = 1
-            self.scene.terrain.terrain_generator.num_cols = 1
-            self.scene.terrain.terrain_generator.curriculum = False
-            self.scene.terrain.terrain_generator.sub_terrains =  {
-                # "pyramid_stairs": terrain_gen.MeshPyramidStairsTerrainCfg(
-                #     proportion=0.3,
-                #     step_height_range=(0.15, 0.15),
-                #     step_width=0.4,
-                #     platform_width=3.0,
-                #     border_width=1.0,
-                #     holes=False,
-                # ),
-                # "pyramid_stairs_inv": terrain_gen.MeshInvertedPyramidStairsTerrainCfg(
-                #     proportion=0.3,
-                #     step_height_range=(0.12, 0.12),
-                #     step_width=0.3,
-                #     platform_width=3.0,
-                #     border_width=1.0,
-                #     holes=False,
-                # ),
-                # "boxes": terrain_gen.MeshRandomGridTerrainCfg(
-                #     proportion=0.2, grid_width=0.45, grid_height_range=(0.1, 0.1), platform_width=2.0
-                # ),
-                # "random_rough": terrain_gen.HfRandomUniformTerrainCfg(
-                #     proportion=0.1, noise_range=(0.02, 0.1), noise_step=0.01, border_width=0.25
-                # ),
-                # "hf_steppingstones": terrain_gen.HfSteppingStonesTerrainCfg(
-                #     proportion=1.0, stone_height_max=0.0, stone_width_range=(0.3, 0.3), stone_distance_range=(0.2, 0.2), platform_width=2.0,
-                #     holes_depth=-2.0, border_width=0.25
-                # ),
-                # "stonebridge": terrain_gen.HfStonesBridgeTerrainCfg(
-                #     proportion=1.0, platform_width=2.0, border_width=0.25, holes_depth=-2.0,
-                #     stone_height_max=0.0, stone_width_range=(0.3, 0.3), stone_distance_range=(0.4, 0.4),
-                #     stone_length_range=(0.4, 0.4), stone_lateral_distance_range=(0.0, 0.0)
-                # ),
-                # "stakes1": terrain_gen.HfDoubleColumnStakesTerrainCfg(
-                #     proportion=0.5, stake_height_max=0.0, stake_side_range=(0.20, 0.20), stake_gap_range=(0.3, 0.3),
-                #     column_gap_range=(0.1, 0.1), column_jitter=0.05, holes_depth=-2.0, platform_width=2.0, border_width=0.25
-                # ),
-                "stakes2": terrain_gen.HfAlternateColumnStakesTerrainCfg(
-                    proportion=0.5, stake_height_max=0.0, stake_side_range=(0.20, 0.20), stake_gap_range=(0.15, 0.15),
-                    column_gap_range=(0.1, 0.1), column_jitter=0.0, holes_depth=-2.0, platform_width=2.0, border_width=0.25
-                ),
-                # "hf_gaps": terrain_gen.HfConcentricGapTerrainCfg(
-                #             proportion=1.0, gap_width_range=(0.5, 0.5), platform_width=2.0, border_width=0.25, gap_depth=-1.0,
-                #             ground_width_range=(0.5, 0.5), ground_height_max=0.0
-                # ),
-                # "plane": terrain_gen.MeshPlaneTerrainCfg(proportion=1.0)
-            }
-
         self.commands.base_velocity.ranges.lin_vel_x = (0.5, 0.5)
         self.commands.base_velocity.ranges.lin_vel_y = (0.0, 0.0)
         self.commands.base_velocity.ranges.ang_vel_z = (-1.0, 1.0)
@@ -745,7 +693,6 @@ class G1RoughEnvCfg_PLAY(G1RoughEnvCfg):
 
         # disable randomization for play
         self.observations.policy.enable_corruption = False
-        self.observations.policy.height_scan.params["noise"]=False
         # remove random pushing
         self.events.base_external_force_torque = None
         self.events.push_robot = None

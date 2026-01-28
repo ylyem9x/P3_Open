@@ -1,11 +1,6 @@
-# Copyright (c) 2022-2025, The Isaac Lab Project Developers.
-# All rights reserved.
-#
-# SPDX-License-Identifier: BSD-3-Clause
 
 """Configuration for Unitree robots.
 
-Reference: https://github.com/unitreerobotics/unitree_ros
 """
 
 from dataclasses import MISSING

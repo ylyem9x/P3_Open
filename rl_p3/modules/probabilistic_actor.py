@@ -56,6 +56,8 @@ class ProbabilisticActor(nn.Module):
                     mu = torch.nn.functional.linear(mu, layer.weight, layer.bias)
                 elif isinstance(layer, ProbabilisticELU):
                     mu = torch.nn.functional.elu(mu, alpha=layer.alpha)
+                else:
+                    mu = layer(mu)
             return mu, torch.zeros_like(mu)
         
         # Full probabilistic propagation path (used when sample_times = 1)

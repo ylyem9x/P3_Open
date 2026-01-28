@@ -293,7 +293,7 @@ class ActorCriticVAEMlpCnn(nn.Module):
             input_tensor = torch.cat([actor_obs, esti, self.latent], dim=1).detach()
             if self.probabilistic_actor:
                 # Use Monte Carlo sampling when sample_times > 1, do not propagate variance
-                action_means, _ = self.actor(input_tensor, None, propagate_var=False)
+                action_means, _ = self.actor(input_tensor, torch.zeros_like(input_tensor), propagate_var=False)
             else:
                 action_means = self.actor.forward(input_tensor)
             self.action_means = action_means.clip(-self.action_clip, self.action_clip)
@@ -380,13 +380,7 @@ class ActorCriticVAEMlpCnn(nn.Module):
             std = self.std.clamp(min=1e-6)
         self.distribution = Normal(mean, mean * 0. + std)
 
-    def act(self, obs, sample_latent: bool = False, **kwargs):
-        """
-        Args:
-            obs: Observation dict
-            sample_latent: Whether to sample latent (for diverse actions when plotting)
-                          Should be False during training, True during plotting
-        """
+    def act(self, obs, **kwargs):
         esti, obs_mu, obs_logvar, scan_mu, scan_logvar = self._encode(obs)
         
         obs_logvar = obs_logvar.clamp(-5.0, 5.0)
@@ -394,54 +388,37 @@ class ActorCriticVAEMlpCnn(nn.Module):
         latent_mu = self._merge_latent(obs_mu, scan_mu)
         latent_var = self._merge_latent(obs_logvar, scan_logvar)
         
-        # Save latent params for plotting
         self.latent_mu = latent_mu
         self.latent_var = latent_var
         
+        # Determine std_learn for distribution
+        if self.std_max > 0.01:
+            std_learn = self.std.clamp(min=1e-6, max=self.std_max)
+        else:
+            std_learn = self.std.clamp(min=1e-6)
+        obs_actor = self.actor_obs_normalizer(self.get_actor_obs(obs))
+
         if self.probabilistic_actor:
-            obs_actor = self.get_actor_obs(obs)
-            obs_actor = self.actor_obs_normalizer(obs_actor)
-            
-            if sample_latent:
-                # Plot mode: sample latent, use normal MLP forward
+            if self.sample_times > 1:
                 latent = reparameterize(latent_mu, latent_var).detach()
                 input_tensor = torch.cat([obs_actor, esti, latent], dim=1).detach()
-                # Deterministic forward without spreading variance
-                action_mean, _ = self.actor(input_tensor, None, propagate_var=False)
+                action_mean,_ = self.actor(input_tensor, None, propagate_var=False)
+                self.update_distribution(action_mean)
             else:
-                # Training mode: use probabilistic propagation
-                obs_mu_actor = obs_actor
-                obs_var_actor = torch.zeros_like(obs_mu_actor)
-                esti_mu = esti
-                esti_var = torch.zeros_like(esti_mu)
-                latent_sigma_sq = torch.exp(latent_var)
-                
-                input_mu = torch.cat([obs_mu_actor, esti_mu, latent_mu], dim=1).detach()
-                input_var = torch.cat([obs_var_actor, esti_var, latent_sigma_sq], dim=1).detach()
+                # Probabilistic Propagation
+                input_mu = torch.cat([obs_actor, esti, latent_mu], dim=1).detach()
+                input_var = torch.cat([torch.zeros_like(obs_actor), torch.zeros_like(esti), torch.exp(latent_var)], dim=1).detach()
                 action_mean, action_prop_var = self.actor(input_mu, input_var)
-                self.action_prop_var = action_prop_var
-            
-            if self.std_max > 0.01:
-                std_learn = self.std.clamp(min=1e-6, max=self.std_max)
-            else:
-                std_learn = self.std.clamp(min=1e-6)
-            
-            if sample_latent:
-                self.distribution = Normal(action_mean, action_mean * 0. + std_learn)
-            else:
-                total_var = action_prop_var + std_learn**2
-                total_std = torch.sqrt(total_var)
+                total_std = torch.sqrt(action_prop_var + std_learn**2)
                 self.distribution = Normal(action_mean, total_std)
-
-            return self.distribution.sample().detach().clip(-self.action_clip, self.action_clip), action_mean.detach().clip(-self.action_clip, self.action_clip)
         else:
             latent = reparameterize(latent_mu, latent_var).detach()
-            obs_actor = self.get_actor_obs(obs)
-            obs_actor = self.actor_obs_normalizer(obs_actor)
+            obs_actor = self.actor_obs_normalizer(self.get_actor_obs(obs))
             input_tensor = torch.cat([obs_actor, esti, latent], dim=1).detach()
             action_mean = self.actor.forward(input_tensor)
             self.update_distribution(action_mean)
-            return self.distribution.sample().detach().clip(-self.action_clip, self.action_clip), action_mean.detach().clip(-self.action_clip, self.action_clip)
+
+        return self.distribution.sample().detach().clip(-self.action_clip, self.action_clip), action_mean.detach().clip(-self.action_clip, self.action_clip)
 
     def act_inference(self, obs):
         esti, obs_mu, obs_logvar, scan_mu, scan_logvar = self._encode(obs)

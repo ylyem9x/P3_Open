@@ -44,7 +44,7 @@ class VAEMlpCnnActorCriticCfg:
     cnn_fc_hidden_dim=128
     
     # other VAE parameters
-    beta = 0.2
+    beta = 0.1
     use_action_in_decoder = True
 
     # Probabilistic Propagation parameters

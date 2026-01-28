@@ -5,4 +5,4 @@ CUDA_VISIBLE_DEVICES=0 python scripts/rsl_rl/train.py \
     --num_envs 4096 \
     --resume \
     --load_run "P3_NoLSFT" \
-    --checkpoint "model_15000.pt"
+    --checkpoint "model_14000.pt"
